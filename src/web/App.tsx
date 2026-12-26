@@ -24,11 +24,15 @@ function AlarmDashboard({ user, onLogout, onUnauthorized }: AlarmDashboardProps)
   const {
     status,
     history,
+    historyLoading,
+    historyLoadingMore,
+    historyHasMore,
     sseConnected,
     submitting,
     feedback,
     clearFeedback,
     refreshHistory,
+    loadMoreHistory,
     toggleAlarm,
   } = useAlarmLive({ onUnauthorized });
 
@@ -65,6 +69,12 @@ function AlarmDashboard({ user, onLogout, onUnauthorized }: AlarmDashboardProps)
       <AlarmHistoryModal
         open={historyOpen}
         items={history}
+        loading={historyLoading}
+        loadingMore={historyLoadingMore}
+        hasMore={historyHasMore}
+        onLoadMore={() => {
+          void loadMoreHistory();
+        }}
         onClose={() => setHistoryOpen(false)}
       />
 

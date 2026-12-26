@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AlarmEventDto,
   AlarmStatusResponse,
@@ -24,22 +24,33 @@ export interface UseAlarmLiveOptions {
   onUnauthorized?: () => void;
 }
 
+const HISTORY_PAGE_SIZE = 30;
+
 export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
   const { onUnauthorized } = options;
   const [status, setStatus] = useState<AlarmStatusResponse | null>(null);
   const [history, setHistory] = useState<AlarmEventDto[]>([]);
   const [historyTotal, setHistoryTotal] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
+  const [historyExhausted, setHistoryExhausted] = useState(false);
   const [sseConnected, setSseConnected] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
+  const loadingMoreRef = useRef(false);
+  const historyLengthRef = useRef(0);
+  const knownHistoryIdsRef = useRef(new Set<number>());
+
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
     try {
-      const data = await fetchAlarmHistory(30, 0);
+      const data = await fetchAlarmHistory(HISTORY_PAGE_SIZE, 0);
+      knownHistoryIdsRef.current = new Set(data.items.map((item) => item.id));
+      historyLengthRef.current = data.items.length;
       setHistory(data.items);
       setHistoryTotal(data.total);
+      setHistoryExhausted(data.items.length < HISTORY_PAGE_SIZE || data.items.length >= data.total);
     } catch (error) {
       if (error instanceof ApiUnauthorizedError) {
         onUnauthorized?.();
@@ -53,6 +64,53 @@ export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
       setHistoryLoading(false);
     }
   }, [onUnauthorized]);
+
+  const loadMoreHistory = useCallback(async () => {
+    if (
+      loadingMoreRef.current ||
+      historyLoading ||
+      historyExhausted ||
+      historyLengthRef.current >= historyTotal
+    ) {
+      return;
+    }
+
+    loadingMoreRef.current = true;
+    setHistoryLoadingMore(true);
+
+    try {
+      const data = await fetchAlarmHistory(HISTORY_PAGE_SIZE, historyLengthRef.current);
+      const freshItems = data.items.filter((item) => !knownHistoryIdsRef.current.has(item.id));
+      for (const item of freshItems) {
+        knownHistoryIdsRef.current.add(item.id);
+      }
+
+      const nextLength = historyLengthRef.current + freshItems.length;
+      historyLengthRef.current = nextLength;
+      setHistory((prev) => [...prev, ...freshItems]);
+      setHistoryTotal(data.total);
+
+      if (
+        data.items.length === 0 ||
+        data.items.length < HISTORY_PAGE_SIZE ||
+        nextLength >= data.total
+      ) {
+        setHistoryExhausted(true);
+      }
+    } catch (error) {
+      if (error instanceof ApiUnauthorizedError) {
+        onUnauthorized?.();
+        return;
+      }
+      setFeedback({
+        tone: "error",
+        text: error instanceof ApiClientError ? error.message : translateErrorCode("UNEXPECTED_ERROR"),
+      });
+    } finally {
+      loadingMoreRef.current = false;
+      setHistoryLoadingMore(false);
+    }
+  }, [historyLoading, historyExhausted, historyTotal, onUnauthorized]);
 
   useEffect(() => {
     let active = true;
@@ -100,12 +158,12 @@ export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
         if (event.eventType !== "armed" && event.eventType !== "disarmed") {
           return;
         }
-        setHistory((prev) => {
-          if (prev.some((item) => item.id === event.id)) {
-            return prev;
-          }
-          return [event, ...prev].slice(0, 30);
-        });
+        if (knownHistoryIdsRef.current.has(event.id)) {
+          return;
+        }
+        knownHistoryIdsRef.current.add(event.id);
+        historyLengthRef.current += 1;
+        setHistory((prev) => [event, ...prev]);
         setHistoryTotal((prev) => prev + 1);
       },
       onCommandUpdate: (update: SseCommandUpdateEvent) => {
@@ -175,11 +233,14 @@ export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
     history,
     historyTotal,
     historyLoading,
+    historyLoadingMore,
+    historyHasMore: !historyExhausted && history.length < historyTotal,
     sseConnected,
     submitting,
     feedback,
     clearFeedback: () => setFeedback(null),
     refreshHistory: loadHistory,
+    loadMoreHistory,
     toggleAlarm,
   };
 }
