@@ -275,4 +275,83 @@ describe("HTTP + SQLite + SSE integration (with ibpvApi auth)", () => {
       (await app.request("/api/alarm/status", { headers: { Cookie: cookieHeader } })).status
     ).toBe(401);
   });
+
+  it("paginates /api/history with limit, offset, and total without duplicates", async () => {
+    const db: SqliteDatabase = openDatabase(":memory:");
+    runMigrations(db, path.resolve("migrations"));
+
+    const config = loadConfig({
+      NODE_ENV: "test",
+      COMMAND_COOLDOWN_MS: "0",
+      COMMAND_TIMEOUT_MS: "2000",
+    });
+    const logger = createLogger("test", () => {});
+    const mqtt = new IntegrationFakeMqttGateway();
+    const ibpv = new IntegrationFakeIbpvClient();
+
+    const { app, alarmModule } = createServerApp({
+      config,
+      db,
+      logger,
+      mqttGateway: mqtt,
+      ibpvAuthClient: ibpv,
+    });
+    alarmModule.start();
+
+    cleanups.push(async () => {
+      await alarmModule.stop();
+      db.close();
+    });
+
+    const loginRes = await app.request("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "sergio@ibpv.org", password: "valid-password" }),
+    });
+    const cookieHeader = extractSessionCookie(loginRes.headers.get("set-cookie"));
+
+    // Generate 5 state changes directly via physical ESP transitions
+    mqtt.emit("FALSE");
+    mqtt.emit("ALARM_ON");
+    mqtt.emit("ALARM_OFF");
+    mqtt.emit("ALARM_ON");
+    mqtt.emit("ALARM_OFF");
+    mqtt.emit("ALARM_ON");
+
+    const page1Res = await app.request("/api/history?limit=2&offset=0", {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(page1Res.status).toBe(200);
+    const page1 = (await page1Res.json()) as {
+      items: Array<{ id: number; eventType: string }>;
+      total: number;
+    };
+    expect(page1.total).toBe(5);
+    expect(page1.items).toHaveLength(2);
+
+    const page2Res = await app.request("/api/history?limit=2&offset=2", {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(page2Res.status).toBe(200);
+    const page2 = (await page2Res.json()) as {
+      items: Array<{ id: number; eventType: string }>;
+      total: number;
+    };
+    expect(page2.total).toBe(5);
+    expect(page2.items).toHaveLength(2);
+
+    const page3Res = await app.request("/api/history?limit=2&offset=4", {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(page3Res.status).toBe(200);
+    const page3 = (await page3Res.json()) as {
+      items: Array<{ id: number; eventType: string }>;
+      total: number;
+    };
+    expect(page3.items).toHaveLength(1);
+
+    const allIds = [...page1.items, ...page2.items, ...page3.items].map((item) => item.id);
+    expect(new Set(allIds).size).toBe(5);
+    expect(allIds).toEqual([...allIds].sort((a, b) => b - a));
+  });
 });

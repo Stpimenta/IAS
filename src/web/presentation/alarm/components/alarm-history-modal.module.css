@@ -11,3 +11,14 @@
 .eventDisarmed {
   color: var(--color-disarmed);
 }
+
+.loaderRow {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-4);
+}
+
+.sentinel {
+  width: 100%;
+  height: var(--border-width);
+}

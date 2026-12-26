@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import { Button } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
 import styles from "./modal.module.css";
@@ -8,6 +8,7 @@ interface ModalProps {
   title: string;
   icon?: IconName;
   size?: "compact" | "default" | "wide";
+  bodyRef?: RefObject<HTMLDivElement | null>;
   onClose: () => void;
   footer?: ReactNode;
   children: ReactNode;
@@ -18,6 +19,7 @@ export function Modal({
   title,
   icon,
   size = "default",
+  bodyRef,
   onClose,
   footer,
   children,
@@ -95,7 +97,10 @@ export function Modal({
           </Button>
         </div>
 
-        <div className={[styles.body, isCompact ? styles.bodyCompact : ""].filter(Boolean).join(" ")}>
+        <div
+          ref={bodyRef}
+          className={[styles.body, isCompact ? styles.bodyCompact : ""].filter(Boolean).join(" ")}
+        >
           {children}
         </div>
 
