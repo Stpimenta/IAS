@@ -1,0 +1,45 @@
+.shell {
+  min-height: 100svh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.shellEnter {
+  animation: shellEnter var(--duration-enter) var(--ease-out-fluid);
+}
+
+@keyframes shellEnter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-8) var(--space-4);
+}
+
+.sessionLoading {
+  color: var(--color-primary);
+}
+
+@media (max-width: 37.499rem) and (min-height: 30rem) {
+  .shell {
+    height: 100svh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+}
+
+@media (max-width: 37.499rem) {
+  .main {
+    padding: var(--space-4);
+  }
+}

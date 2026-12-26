@@ -1,0 +1,21 @@
+.content {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.alertIcon {
+  color: var(--color-disarmed);
+  margin-top: var(--space-1);
+}
+
+.message {
+  font-size: var(--font-sm);
+  line-height: var(--line-body);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.confirmButton {
+  width: 100%;
+}

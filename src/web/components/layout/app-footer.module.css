@@ -1,0 +1,26 @@
+.footer {
+  min-height: var(--footer-min-height);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-4) var(--space-6);
+  background: var(--color-chrome);
+  border-top: var(--border-width) solid var(--color-border);
+  text-align: center;
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+}
+
+.credit {
+  color: var(--color-text-muted);
+}
+
+@media (max-width: 37.499rem) {
+  .footer {
+    min-height: auto;
+    padding: var(--space-3) var(--space-4);
+    line-height: var(--line-heading);
+  }
+}

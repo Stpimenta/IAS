@@ -1,0 +1,40 @@
+.icon {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.iconSm {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+}
+
+.iconBrand {
+  width: var(--icon-size-brand);
+  height: var(--icon-size-brand);
+}
+
+.iconLogin {
+  width: var(--emblem-size-login);
+  height: var(--emblem-size-login);
+}
+
+.iconEmblem {
+  width: var(--emblem-size);
+  height: var(--emblem-size);
+}
+
+@media (max-width: 37.499rem) {
+  .iconBrand {
+    width: var(--icon-size-brand-mobile);
+    height: var(--icon-size-brand-mobile);
+  }
+
+  .iconEmblem {
+    width: var(--emblem-size-mobile);
+    height: var(--emblem-size-mobile);
+  }
+}

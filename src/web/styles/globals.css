@@ -1,0 +1,323 @@
+/* Padrões globais do IAS — Fonte única de verdade para design tokens.
+   Estilos específicos de cada componente vivem exclusivamente no seu *.module.css.
+   Proibido inline styles, bibliotecas paralelas ou valores literais fora deste arquivo. */
+
+:root {
+  color-scheme: dark;
+
+  /* Paleta e cores semânticas (essência escura do IAS modernizada) */
+  --color-chrome: #14171c;
+  --color-background: #1e232a;
+  --color-surface: #252b34;
+  --color-surface-elevated: #2c333e;
+  --color-surface-muted: #1a1f26;
+  --color-primary: #2f8df5;
+  --color-primary-hover: #2279dc;
+  --color-primary-soft: rgb(59 158 255 / 14%);
+  --color-on-primary: #ffffff;
+  --color-text: #f3f5f8;
+  --color-text-muted: #9aa6b8;
+  --color-border: #333c48;
+  --color-border-strong: #465262;
+
+  /* Estados do alarme e saúde do sistema */
+  --color-armed: #2fb36d;
+  --color-armed-hover: #26995c;
+  --color-armed-soft: rgb(47 179 109 / 16%);
+  --color-disarmed: #d94f4f;
+  --color-disarmed-hover: #bf3f3f;
+  --color-disarmed-soft: rgb(217 79 79 / 16%);
+  --color-warning: #d99b26;
+  --color-warning-soft: rgb(217 155 38 / 16%);
+  --color-danger: #d94f4f;
+  --color-danger-hover: #bf3f3f;
+
+  /* Foco, backdrop e barra de rolagem */
+  --color-focus: #3b9eff;
+  --color-backdrop: rgb(10 13 17 / 72%);
+  --color-scroll-thumb: #465262;
+  --color-scroll-hover: #5c6b80;
+  --color-scroll-track: #14171c;
+
+  /* Tipografia */
+  --font-body: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-xs: 0.75rem;
+  --font-sm: 0.875rem;
+  --font-base: 1rem;
+  --font-lg: 1.125rem;
+  --font-xl: 1.5rem;
+  --font-brand: 1.75rem;
+  --font-brand-mobile: 1.5rem;
+  --font-title: 1.875rem;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --line-body: 1.6;
+  --line-heading: 1.25;
+
+  /* Escala única de espaçamento: 4, 8, 12, 16, 24, 32 e 48px */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+
+  /* Dimensões aprovadas de controles e áreas */
+  --control-height: 2.75rem;
+  --control-height-large: 3.25rem;
+  --header-height: 4rem;
+  --header-height-mobile: 3.5rem;
+  --footer-min-height: 5rem;
+  --content-width: 44rem;
+  --hero-width: 30rem;
+  --auth-width: 25rem;
+  --popover-width: 13rem;
+  --modal-width-compact: 23rem;
+  --modal-width: 32rem;
+  --modal-width-debug: 42rem;
+  --modal-max-height: 82svh;
+  --blur-backdrop: 4px;
+  --icon-size: 1.25rem;
+  --icon-size-sm: 1rem;
+  --icon-size-brand: 2.25rem;
+  --icon-size-brand-mobile: 2rem;
+  --emblem-size: 7.5rem;
+  --emblem-size-login: 4rem;
+  --emblem-size-mobile: 5rem;
+  --switch-width: 5.5rem;
+  --switch-height: 3rem;
+  --switch-thumb-size: 2.25rem;
+  --switch-padding: 0.375rem;
+  --spinner-size-sm: 1.125rem;
+  --spinner-size-lg: 2.5rem;
+  --spinner-size-emblem: 3.5rem;
+  --spinner-border-sm: 2px;
+  --spinner-border-lg: 3px;
+
+  /* Bordas, raios, elevação e foco */
+  --border-width: 1px;
+  --border-width-thick: 2px;
+  --radius-control: 0.5rem;
+  --radius-panel: 0.75rem;
+  --radius-pill: 999px;
+  --shadow-overlay: 0 16px 48px rgb(0 0 0 / 45%);
+  --shadow-control: 0 6px 20px rgb(0 0 0 / 28%);
+  --shadow-focus-input: 0 0 0 3px rgb(47 141 245 / 22%);
+  --focus-width: 2px;
+  --focus-offset: 3px;
+
+  /* Camadas z-index centralizadas */
+  --z-base: 0;
+  --z-header: 100;
+  --z-popover: 200;
+  --z-modal: 300;
+  --z-toast: 400;
+
+  /* Estados e movimento */
+  --opacity-disabled: 0.55;
+  --duration-fast: 140ms;
+  --duration-normal: 240ms;
+  --duration-enter: 320ms;
+  --duration-reveal: 340ms;
+  --duration-spin: 750ms;
+  --duration-pulse: 1600ms;
+  --ease-out-fluid: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (min-width: 64rem) {
+  :root {
+    --modal-width: 36rem;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-scroll-thumb) var(--color-scroll-track);
+}
+
+*::-webkit-scrollbar {
+  width: var(--space-2);
+  height: var(--space-1);
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--color-scroll-track);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--color-scroll-thumb);
+  border-radius: var(--radius-control);
+}
+
+*::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:active {
+  background: var(--color-scroll-hover);
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  min-height: 100dvh;
+  overscroll-behavior-y: none;
+  background: var(--color-background);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: var(--font-base);
+  font-weight: var(--weight-regular);
+  line-height: var(--line-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+p,
+dl,
+dd {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  line-height: var(--line-heading);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  font-size: var(--font-title);
+}
+
+h2 {
+  font-size: var(--font-lg);
+}
+
+a {
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+a:hover {
+  color: var(--color-primary-hover);
+  text-decoration: underline;
+  text-underline-offset: var(--space-1);
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:enabled,
+a {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+button,
+a {
+  transition:
+    background-color var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    color var(--duration-fast) ease,
+    transform var(--duration-fast) ease,
+    opacity var(--duration-fast) ease;
+}
+
+:focus-visible {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
+}
+
+/* Acessibilidade e utilitários compartilhados */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.muted {
+  color: var(--color-text-muted);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.stack-small {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.record-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.record-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding-block: var(--space-4);
+  border-bottom: var(--border-width) solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+.record-row:last-child {
+  border-bottom: 0;
+}
+
+.record-title {
+  font-weight: var(--weight-semibold);
+  color: var(--color-text);
+}
+
+.record-meta {
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+}
+
+@media (max-width: 37.499rem) {
+  h1 {
+    font-size: var(--font-xl);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

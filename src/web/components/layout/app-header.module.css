@@ -1,0 +1,115 @@
+.header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header);
+  min-height: var(--header-height);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-6);
+  background: var(--color-chrome);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-primary);
+  min-width: 0;
+}
+
+.brandTitle {
+  font-size: var(--font-brand);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+
+.menuContainer {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.userButton {
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-primary);
+}
+
+.userButton:hover:enabled {
+  background: var(--color-surface-elevated);
+  border-color: var(--color-border-strong);
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: var(--z-popover);
+  width: var(--popover-width);
+  padding: var(--space-1);
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-overlay);
+}
+
+.userName {
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-primary);
+  font-size: var(--font-sm);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.menuItem {
+  width: 100%;
+  min-height: var(--control-height);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--font-sm);
+  font-weight: var(--weight-medium);
+  text-align: left;
+}
+
+.menuItem:hover:enabled {
+  background: var(--color-surface-elevated);
+}
+
+.menuItem:disabled {
+  color: var(--color-text-muted);
+  opacity: var(--opacity-disabled);
+}
+
+.menuDivider {
+  height: var(--border-width);
+  margin-block: var(--space-1);
+  background: var(--color-border);
+}
+
+@media (max-width: 37.499rem) {
+  .header {
+    min-height: var(--header-height-mobile);
+    padding: var(--space-1) var(--space-4);
+    gap: var(--space-2);
+  }
+
+  .brandTitle {
+    font-size: var(--font-brand-mobile);
+  }
+}

@@ -1,0 +1,41 @@
+services:
+  ias:
+    image: ghcr.io/stpimenta/ias:latest
+    container_name: ias-alarm
+    restart: unless-stopped
+    ports:
+      # Troque para "5005:3003" se for substituir diretamente a porta antiga do IAS legado
+      - "3003:3003"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3003
+      DATABASE_PATH: /data/ias.db
+
+      # MQTT e ESP-01 (use o IP da rede/host acessível pelo container)
+      MQTT_BROKER_URL: mqtt://IP_DO_BROKER:1883
+      ESP_ID: esp01_IBPV
+      MQTT_PUBLISH_TOPIC: esp01_IBPV/reciver
+      MQTT_SUBSCRIBE_TOPIC: esp01_IBPV/sender
+      ESP_PULSE_MS: 1000
+
+      # Fila FIFO e saúde do ESP
+      COMMAND_TTL_MS: 20000
+      COMMAND_TIMEOUT_MS: 10000
+      COMMAND_COOLDOWN_MS: 1000
+      ESP_POLL_INTERVAL_MS: 30000
+      ESP_OFFLINE_THRESHOLD_MS: 90000
+
+      # Autenticação (ibpvApi + sessão opaca)
+      # Em produção, defina a URL da API e um SESSION_SECRET aleatório com >= 32 caracteres
+      IBPV_API_ENDPOINT: https://sua-ibpv-api/api
+      IBPV_API_TIMEOUT_MS: 8000
+      SESSION_SECRET: TROQUE_POR_UMA_CHAVE_ALEATORIA_COM_NO_MINIMO_32_CARACTERES
+      SESSION_INACTIVITY_HOURS: 12
+      # Use "false" se acessar o painel via HTTP na rede local; use "true" atrás de HTTPS
+      COOKIE_SECURE: "false"
+    volumes:
+      - ias_data:/data
+
+volumes:
+  ias_data:

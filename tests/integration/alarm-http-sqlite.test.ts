@@ -1,0 +1,278 @@
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { MqttGateway, MqttIncomingMessage } from "../../src/server/alarm/repositories/mqtt-gateway.js";
+import type { IbpvAuthResult } from "../../src/server/auth/models/auth.model.js";
+import type { IbpvAuthClient } from "../../src/server/auth/repositories/ibpv-auth.client.js";
+import { createServerApp } from "../../src/server/index.js";
+import { loadConfig } from "../../src/server/shared/config.js";
+import { openDatabase, runMigrations, type SqliteDatabase } from "../../src/server/shared/db.js";
+import { createLogger } from "../../src/server/shared/logging/logger.js";
+
+class IntegrationFakeMqttGateway implements MqttGateway {
+  connected = true;
+  pulseCalls: number[] = [];
+  stateRequests = 0;
+  private listeners = new Set<(msg: MqttIncomingMessage) => void>();
+
+  connect(): void {
+    this.connected = true;
+  }
+  async disconnect(): Promise<void> {
+    this.connected = false;
+  }
+  publishPulse(durationMs: number): void {
+    this.pulseCalls.push(durationMs);
+  }
+  publishStateRequest(): void {
+    this.stateRequests += 1;
+  }
+  isConnected(): boolean {
+    return this.connected;
+  }
+  onMessage(listener: (msg: MqttIncomingMessage) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  onConnectionChange(): () => void {
+    return () => {};
+  }
+  emit(payload: string): void {
+    for (const listener of this.listeners) {
+      listener({ payload, retain: false });
+    }
+  }
+}
+
+class IntegrationFakeIbpvClient implements IbpvAuthClient {
+  nextResult: IbpvAuthResult = {
+    ok: true,
+    identity: {
+      externalId: "101",
+      email: "sergio@ibpv.org",
+      name: "Sergio Pimenta",
+    },
+  };
+
+  async authenticate(): Promise<IbpvAuthResult> {
+    return this.nextResult;
+  }
+}
+
+function extractSessionCookie(setCookieHeader: string | null): string {
+  if (!setCookieHeader) {
+    throw new Error("Missing Set-Cookie header");
+  }
+  const cookiePair = setCookieHeader.split(";")[0];
+  if (!cookiePair) {
+    throw new Error("Invalid Set-Cookie header");
+  }
+  return cookiePair;
+}
+
+describe("HTTP + SQLite + SSE integration (with ibpvApi auth)", () => {
+  const cleanups: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    for (const fn of cleanups.splice(0)) {
+      await fn();
+    }
+  });
+
+  it("protects alarm/debug routes with 401, authenticates via ibpvApi, records real user, and revokes on logout", async () => {
+    const db: SqliteDatabase = openDatabase(":memory:");
+    runMigrations(db, path.resolve("migrations"));
+
+    const config = loadConfig({
+      NODE_ENV: "test",
+      COMMAND_COOLDOWN_MS: "0",
+      COMMAND_TIMEOUT_MS: "2000",
+    });
+    const logger = createLogger("test", () => {});
+    const mqtt = new IntegrationFakeMqttGateway();
+    const ibpv = new IntegrationFakeIbpvClient();
+
+    const { app, alarmModule } = createServerApp({
+      config,
+      db,
+      logger,
+      mqttGateway: mqtt,
+      ibpvAuthClient: ibpv,
+    });
+    alarmModule.start();
+
+    cleanups.push(async () => {
+      await alarmModule.stop();
+      db.close();
+    });
+
+    // Public /api/health works without auth
+    const healthRes = await app.request("/api/health");
+    expect(healthRes.status).toBe(200);
+
+    // Protected routes reject unauthenticated requests with 401
+    expect((await app.request("/api/alarm/status")).status).toBe(401);
+    expect((await app.request("/api/alarm/arm", { method: "POST" })).status).toBe(401);
+    expect((await app.request("/api/history")).status).toBe(401);
+    expect((await app.request("/api/events")).status).toBe(401);
+    expect((await app.request("/api/debug/logs")).status).toBe(401);
+    expect((await app.request("/api/debug/esp-probe", { method: "POST" })).status).toBe(401);
+
+    // Session check before login
+    const unauthSessionRes = await app.request("/api/auth/session");
+    expect(unauthSessionRes.status).toBe(200);
+    expect(await unauthSessionRes.json()).toEqual({ authenticated: false, user: null });
+
+    // Login with valid IBPV account
+    const loginRes = await app.request("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "sergio@ibpv.org", password: "valid-password" }),
+    });
+    expect(loginRes.status).toBe(200);
+    expect(await loginRes.json()).toMatchObject({
+      authenticated: true,
+      user: {
+        email: "sergio@ibpv.org",
+        name: "Sergio Pimenta",
+      },
+    });
+    const setCookie = loginRes.headers.get("set-cookie");
+    expect(setCookie).toContain("HttpOnly");
+    const cookieHeader = extractSessionCookie(setCookie);
+
+    // Authenticated session check
+    const authSessionRes = await app.request("/api/auth/session", {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(authSessionRes.status).toBe(200);
+    expect(await authSessionRes.json()).toMatchObject({
+      authenticated: true,
+      user: { name: "Sergio Pimenta" },
+    });
+
+    // Initially offline/unknown -> arm returns 409 conflict
+    const blockedRes = await app.request("/api/alarm/arm", {
+      method: "POST",
+      headers: { Cookie: cookieHeader },
+    });
+    expect(blockedRes.status).toBe(409);
+
+    // Sync initial state FALSE
+    mqtt.emit("FALSE");
+
+    // Arm via POST /api/alarm/arm as authenticated user
+    const armRes = await app.request("/api/alarm/arm", {
+      method: "POST",
+      headers: { Cookie: cookieHeader },
+    });
+    expect(armRes.status).toBe(202);
+    const armBody = (await armRes.json()) as { commandId: string; status: string };
+    expect(armBody.status).toBe("enqueued");
+
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(mqtt.pulseCalls).toEqual([1000]);
+
+    mqtt.emit("ALARM_ON");
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    const statusRes = await app.request("/api/alarm/status", {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(statusRes.status).toBe(200);
+    expect(await statusRes.json()).toMatchObject({
+      state: "armed",
+      espOnline: true,
+      lastOrigin: "web",
+    });
+
+    const historyRes = await app.request("/api/history?limit=10&offset=0", {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(historyRes.status).toBe(200);
+    const historyBody = (await historyRes.json()) as {
+      items: Array<{
+        eventType: string;
+        origin: string;
+        commandId: string | null;
+        userNameSnapshot: string | null;
+      }>;
+      total: number;
+    };
+    expect(historyBody.items).toHaveLength(1);
+    expect(historyBody.items[0]).toMatchObject({
+      eventType: "armed",
+      origin: "web",
+      commandId: armBody.commandId,
+      userNameSnapshot: "Sergio Pimenta",
+    });
+
+    // Debug diagnostics returns queue commandLogs, systemEvents, and authEvents
+    const debugRes = await app.request("/api/debug/logs", {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(debugRes.status).toBe(200);
+    const debugBody = (await debugRes.json()) as {
+      commandLogs: Array<{ id: string; status: string; userNameSnapshot: string | null }>;
+      systemEvents: Array<{ eventType: string }>;
+      authEvents: Array<{ eventType: string; userNameSnapshot: string | null }>;
+    };
+    expect(debugBody.commandLogs[0]).toMatchObject({
+      id: armBody.commandId,
+      status: "confirmed",
+      userNameSnapshot: "Sergio Pimenta",
+    });
+    expect(debugBody.systemEvents.map((e) => e.eventType)).toContain("esp_online");
+    expect(debugBody.authEvents[0]).toMatchObject({
+      eventType: "login_succeeded",
+      userNameSnapshot: "Sergio Pimenta",
+    });
+
+    // ESP probe endpoint sends STATE and returns response
+    const probePromise = app.request("/api/debug/esp-probe", {
+      method: "POST",
+      headers: { Cookie: cookieHeader },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(mqtt.stateRequests).toBeGreaterThanOrEqual(1);
+    mqtt.emit("TRUE");
+    const probeRes = await probePromise;
+    expect(probeRes.status).toBe(200);
+    expect(await probeRes.json()).toMatchObject({
+      ok: true,
+      state: "armed",
+      reason: null,
+    });
+
+    // Invalid history query -> 400 validation error
+    const badHistoryRes = await app.request("/api/history?limit=999", {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(badHistoryRes.status).toBe(400);
+
+    // Authenticated SSE endpoint emits initial status event
+    const controller = new AbortController();
+    const sseRes = await app.request("/api/events", {
+      headers: { Cookie: cookieHeader },
+      signal: controller.signal,
+    });
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.headers.get("content-type")).toContain("text/event-stream");
+    const reader = sseRes.body!.getReader();
+    const firstChunk = await reader.read();
+    const chunkText = new TextDecoder().decode(firstChunk.value);
+    expect(chunkText).toContain("event: status");
+    expect(chunkText).toContain('"state":"armed"');
+    controller.abort();
+    await reader.cancel().catch(() => {});
+
+    // Logout revokes session and blocks subsequent requests with 401
+    const logoutRes = await app.request("/api/auth/logout", {
+      method: "POST",
+      headers: { Cookie: cookieHeader },
+    });
+    expect(logoutRes.status).toBe(200);
+    expect(
+      (await app.request("/api/alarm/status", { headers: { Cookie: cookieHeader } })).status
+    ).toBe(401);
+  });
+});
