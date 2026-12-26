@@ -57,7 +57,8 @@ Sistema web para **controle em tempo real, histórico, agendamento e notificaç�
 - O login valida credenciais e `alarmAuth === 'True'` na `ibpvApi`, sincroniza o perfil local (`nome`, `email`) no SQLite e cria sessão opaca (cookie `HttpOnly`, hash SHA-256 no banco, expiração por inatividade de 12h, revogação no logout).
 
 ## Documentos relacionados
-- [AGENTS.md](./AGENTS.md)
+- [AGENTS.md](../AGENTS.md)
 - [TODO.md](./TODO.md)
 - [STACK.md](./STACK.md)
 - [ARCHITECTURE.md](./ARCHITECTURE.md)
+- [DESIGN.md](./DESIGN.md)
