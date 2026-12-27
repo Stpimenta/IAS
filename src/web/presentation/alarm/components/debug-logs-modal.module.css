@@ -76,50 +76,6 @@
   margin-top: var(--space-4);
 }
 
-.hintText {
-  margin-top: var(--space-4);
-  font-size: var(--font-sm);
-  color: var(--color-text-muted);
-}
-
-.toggleList {
-  display: flex;
-  flex-direction: column;
-  margin-top: var(--space-3);
-  border-top: var(--border-width) solid var(--color-border);
-}
-
-.toggleRow {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-4);
-  padding-block: var(--space-3);
-  border-bottom: var(--border-width) solid var(--color-border);
-}
-
-.toggleRow:last-child {
-  border-bottom: 0;
-}
-
-.toggleInfo {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.toggleTitle {
-  font-size: var(--font-sm);
-  font-weight: var(--weight-semibold);
-  color: var(--color-text);
-}
-
-.toggleDesc {
-  font-size: var(--font-xs);
-  color: var(--color-text-muted);
-}
-
 @keyframes detailValueReveal {
   from {
     opacity: 0.4;

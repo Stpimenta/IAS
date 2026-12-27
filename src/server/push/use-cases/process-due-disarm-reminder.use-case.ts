@@ -59,18 +59,23 @@ export class ProcessDueDisarmReminderUseCase {
     }
 
     const elapsedLabel = formatElapsedDurationPt(reminder.disarmedAt, nowMs);
-    const body =
-      reminder.origin === "physical"
-        ? `Desarmado pela chave física há ${elapsedLabel}`
-        : `${reminder.userNameSnapshot ?? "Usuário"} desativou o alarme há ${elapsedLabel}`;
 
     const summary = await deliverPushBatch({
       subscriptions,
-      payload: {
-        title: "Alarme ainda desarmado",
-        body,
-        tag: "ias-disarm-reminder",
-        url: "/",
+      payload: (subscription) => {
+        const body =
+          reminder.origin === "physical"
+            ? `Desarmado por fonte externa há ${elapsedLabel}`
+            : reminder.userId !== null && subscription.userId === reminder.userId
+              ? `Você desativou o alarme há ${elapsedLabel}`
+              : `${reminder.userNameSnapshot ?? "Usuário"} desativou o alarme há ${elapsedLabel}`;
+
+        return {
+          title: "Alarme ainda desarmado",
+          body,
+          tag: "ias-disarm-reminder",
+          url: "/",
+        };
       },
       pushGateway: this.pushGateway,
       repository: this.subscriptionRepository,

@@ -31,7 +31,7 @@ export function formatOriginLabel(origin: AlarmOrigin | null): string {
     case "web":
       return "Painel Web";
     case "physical":
-      return "Chave física";
+      return "Fonte externa";
     case "telegram":
       return "Telegram";
     case "auto_arm":
@@ -96,7 +96,7 @@ export function formatHistoryActionSentence(event: AlarmEventDto): string {
     return `${event.userNameSnapshot ?? "Desenvolvedor"} ${verb}`;
   }
   if (event.origin === "physical") {
-    return `Chave física ${verb}`;
+    return `Fonte externa ${verb}`;
   }
   return `${formatOriginLabel(event.origin)} ${verb}`;
 }

@@ -18,6 +18,7 @@ import {
   type DisarmReminderDelayMinutes,
 } from "./presentation/push/api/push-client";
 import { DisarmReminderModal } from "./presentation/push/components/DisarmReminderModal";
+import { NotificationsModal } from "./presentation/push/components/NotificationsModal";
 
 interface AlarmDashboardProps {
   user: AuthUserDto;
@@ -27,6 +28,7 @@ interface AlarmDashboardProps {
 
 function AlarmDashboard({ user, onLogout, onUnauthorized }: AlarmDashboardProps) {
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const [pushActive, setPushActive] = useState(false);
   const [reminderOpen, setReminderOpen] = useState(false);
@@ -115,6 +117,7 @@ function AlarmDashboard({ user, onLogout, onUnauthorized }: AlarmDashboardProps)
     <div className={[styles.shell, styles.shellEnter].join(" ")}>
       <AppHeader
         userName={user.name}
+        onOpenNotifications={() => setNotificationsOpen(true)}
         onOpenLogs={() => setLogsOpen(true)}
         onLogout={onLogout}
       />
@@ -148,10 +151,16 @@ function AlarmDashboard({ user, onLogout, onUnauthorized }: AlarmDashboardProps)
         onClose={() => setHistoryOpen(false)}
       />
 
+      <NotificationsModal
+        open={notificationsOpen}
+        onPushStateChange={refreshPushAvailability}
+        onUnauthorized={onUnauthorized}
+        onClose={() => setNotificationsOpen(false)}
+      />
+
       <DebugLogsModal
         open={logsOpen}
         sseConnected={sseConnected}
-        onPushStateChange={refreshPushAvailability}
         onUnauthorized={onUnauthorized}
         onClose={() => setLogsOpen(false)}
       />

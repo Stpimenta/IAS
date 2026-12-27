@@ -4,11 +4,17 @@ import styles from "./app-header.module.css";
 
 interface AppHeaderProps {
   userName: string;
+  onOpenNotifications: () => void;
   onOpenLogs: () => void;
   onLogout: () => void;
 }
 
-export function AppHeader({ userName, onOpenLogs, onLogout }: AppHeaderProps) {
+export function AppHeader({
+  userName,
+  onOpenNotifications,
+  onOpenLogs,
+  onLogout,
+}: AppHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -59,6 +65,18 @@ export function AppHeader({ userName, onOpenLogs, onLogout }: AppHeaderProps) {
         {menuOpen ? (
           <div className={styles.popover} role="menu" aria-label="Opções do usuário">
             <div className={styles.userName}>{userName}</div>
+            <div className={styles.menuDivider} role="separator" />
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.menuItem}
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenNotifications();
+              }}
+            >
+              Notificações
+            </button>
             <div className={styles.menuDivider} role="separator" />
             <button
               type="button"

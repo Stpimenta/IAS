@@ -103,7 +103,7 @@ describe("Web Push notifications, preferences & escalated reminders", () => {
     };
     expect(buildAlarmStatePushPayload(physicalDisarmed)).toEqual({
       title: "Alarme Desligado",
-      body: "Chave física desativou o alarme",
+      body: "Fonte externa desativou o alarme",
       tag: "ias-alarm-state",
       url: "/",
     });
@@ -328,6 +328,12 @@ describe("Web Push notifications, preferences & escalated reminders", () => {
     await processUseCase.execute();
     expect(gateway.sent.map((s) => s.userId).sort()).toEqual(["u1", "u3"]);
     expect(gateway.sent[0]?.payload.title).toBe("Alarme ainda desarmado");
+    expect(gateway.sent.find((s) => s.userId === "u1")?.payload.body).toBe(
+      "Você desativou o alarme há 5 min"
+    );
+    expect(gateway.sent.find((s) => s.userId === "u3")?.payload.body).toBe(
+      "Sergio desativou o alarme há 5 min"
+    );
     gateway.sent.length = 0;
 
     // Next escalation is +30 min
@@ -382,7 +388,7 @@ describe("Web Push notifications, preferences & escalated reminders", () => {
     currentMs += 1 * 60 * 60_000;
     await processUseCase.execute();
     expect(gateway.sent.map((s) => s.userId)).toEqual(["u3"]);
-    expect(gateway.sent[0]?.payload.body).toContain("chave física");
+    expect(gateway.sent[0]?.payload.body).toContain("fonte externa");
 
     // 3) Disabling notifyDisarm toggle removes the subscription
     const updatePrefsUseCase = new UpdatePushPreferencesUseCase(repo, now);
