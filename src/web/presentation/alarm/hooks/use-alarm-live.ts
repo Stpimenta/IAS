@@ -22,12 +22,13 @@ export interface FeedbackBanner {
 
 export interface UseAlarmLiveOptions {
   onUnauthorized?: () => void;
+  onUserDisarmed?: () => void;
 }
 
 const HISTORY_PAGE_SIZE = 30;
 
 export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
-  const { onUnauthorized } = options;
+  const { onUnauthorized, onUserDisarmed } = options;
   const [status, setStatus] = useState<AlarmStatusResponse | null>(null);
   const [history, setHistory] = useState<AlarmEventDto[]>([]);
   const [historyTotal, setHistoryTotal] = useState(0);
@@ -41,6 +42,9 @@ export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
   const loadingMoreRef = useRef(false);
   const historyLengthRef = useRef(0);
   const knownHistoryIdsRef = useRef(new Set<number>());
+  const awaitingDisarmConfirmRef = useRef(false);
+  const onUserDisarmedRef = useRef(onUserDisarmed);
+  onUserDisarmedRef.current = onUserDisarmed;
 
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
@@ -172,17 +176,30 @@ export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
         }
         if (update.status === "confirmed") {
           setFeedback(null);
+          if (update.action === "disarm" && awaitingDisarmConfirmRef.current) {
+            awaitingDisarmConfirmRef.current = false;
+            onUserDisarmedRef.current?.();
+          }
         } else if (update.status === "skipped") {
+          if (update.action === "disarm") {
+            awaitingDisarmConfirmRef.current = false;
+          }
           setFeedback({
             tone: "info",
             text: "O alarme já estava no estado desejado. Nenhum pulso extra foi enviado.",
           });
         } else if (update.status === "timeout") {
+          if (update.action === "disarm") {
+            awaitingDisarmConfirmRef.current = false;
+          }
           setFeedback({
             tone: "warning",
             text: translateErrorCode("COMMAND_TIMEOUT"),
           });
         } else if (update.status === "expired" || update.status === "failed") {
+          if (update.action === "disarm") {
+            awaitingDisarmConfirmRef.current = false;
+          }
           setFeedback({
             tone: "error",
             text: "O comando na fila não pôde ser concluído antes de expirar.",
@@ -205,16 +222,25 @@ export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
     const nextAction: CommandAction = status.state === "armed" ? "disarm" : "arm";
     setSubmitting(true);
     setFeedback(null);
+    if (nextAction === "disarm") {
+      awaitingDisarmConfirmRef.current = true;
+    }
 
     try {
       const response = await sendAlarmCommand(nextAction);
       if (response.deduplicated) {
+        if (nextAction === "disarm") {
+          awaitingDisarmConfirmRef.current = false;
+        }
         setFeedback({
           tone: "info",
           text: "Já existe um comando igual em andamento na fila.",
         });
       }
     } catch (error) {
+      if (nextAction === "disarm") {
+        awaitingDisarmConfirmRef.current = false;
+      }
       if (error instanceof ApiUnauthorizedError) {
         onUnauthorized?.();
         return;

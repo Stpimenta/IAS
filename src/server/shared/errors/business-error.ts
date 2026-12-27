@@ -18,6 +18,7 @@ export type BusinessErrorCode =
   | "ESP_STATE_UNKNOWN"
   | "COMMAND_TIMEOUT"
   | "PUSH_NOT_CONFIGURED"
+  | "ALARM_NOT_DISARMED"
   | "SCHEDULE_CONFLICT"
   | "NOT_FOUND";
 

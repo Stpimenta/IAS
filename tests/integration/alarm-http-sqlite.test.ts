@@ -382,7 +382,7 @@ describe("HTTP + SQLite + SSE integration (with ibpvApi auth)", () => {
     expect(allIds).toEqual([...allIds].sort((a, b) => b - a));
   });
 
-  it("protects /api/push/* with 401, stores device subscription, and dispatches push when alarm state changes", async () => {
+  it("protects /api/push/* with 401, manages 3 preference toggles, and schedules/dispatches disarm reminders", async () => {
     const db: SqliteDatabase = openDatabase(":memory:");
     runMigrations(db, path.resolve("migrations"));
 
@@ -396,23 +396,28 @@ describe("HTTP + SQLite + SSE integration (with ibpvApi auth)", () => {
     const ibpv = new IntegrationFakeIbpvClient();
     const pushGateway = new IntegrationFakePushGateway();
 
-    const { app, alarmModule } = createServerApp({
+    let nowMs = Date.parse("2026-12-26T22:00:00.000Z");
+
+    const { app, alarmModule, pushModule } = createServerApp({
       config,
       db,
       logger,
       mqttGateway: mqtt,
       ibpvAuthClient: ibpv,
       pushGateway,
+      now: () => nowMs,
     });
     alarmModule.start();
 
     cleanups.push(async () => {
+      pushModule.stop();
       await alarmModule.stop();
       db.close();
     });
 
     expect((await app.request("/api/push/config")).status).toBe(401);
     expect((await app.request("/api/push/test", { method: "POST" })).status).toBe(401);
+    expect((await app.request("/api/push/disarm-reminder", { method: "POST" })).status).toBe(401);
 
     const loginRes = await app.request("/api/auth/login", {
       method: "POST",
@@ -428,6 +433,7 @@ describe("HTTP + SQLite + SSE integration (with ibpvApi auth)", () => {
     expect(await configRes.json()).toEqual({
       enabled: true,
       publicKey: "test-vapid-public-key",
+      hasUserSubscription: false,
     });
 
     const endpoint = "https://fcm.googleapis.com/fcm/send/device-123";
@@ -447,6 +453,37 @@ describe("HTTP + SQLite + SSE integration (with ibpvApi auth)", () => {
       }),
     });
     expect(subRes.status).toBe(201);
+    expect(await subRes.json()).toMatchObject({
+      preferences: {
+        notifyDisarm: true,
+        notifyEvents: false,
+        notifyAll: false,
+      },
+    });
+
+    // Enable Events toggle so arm/disarm notifications are sent
+    const prefRes = await app.request("/api/push/subscriptions/preferences", {
+      method: "PATCH",
+      headers: {
+        Cookie: cookieHeader,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        endpoint,
+        notifyDisarm: true,
+        notifyEvents: true,
+        notifyAll: false,
+      }),
+    });
+    expect(prefRes.status).toBe(200);
+    expect(await prefRes.json()).toEqual({
+      subscribed: true,
+      preferences: {
+        notifyDisarm: true,
+        notifyEvents: true,
+        notifyAll: false,
+      },
+    });
 
     const checkRes = await app.request("/api/push/subscriptions/check", {
       method: "POST",
@@ -457,7 +494,14 @@ describe("HTTP + SQLite + SSE integration (with ibpvApi auth)", () => {
       body: JSON.stringify({ endpoint }),
     });
     expect(checkRes.status).toBe(200);
-    expect(await checkRes.json()).toMatchObject({ subscribed: true });
+    expect(await checkRes.json()).toMatchObject({
+      subscribed: true,
+      preferences: {
+        notifyDisarm: true,
+        notifyEvents: true,
+        notifyAll: false,
+      },
+    });
 
     const testRes = await app.request("/api/push/test", {
       method: "POST",
@@ -470,34 +514,70 @@ describe("HTTP + SQLite + SSE integration (with ibpvApi auth)", () => {
     expect(testRes.status).toBe(200);
     expect(await testRes.json()).toEqual({ sent: 1, failed: 0, removed: 0 });
     expect(pushGateway.sent).toHaveLength(1);
-    expect(pushGateway.sent[0]?.payload.title).toContain("Teste");
 
-    // Arm alarm and confirm automatic push delivery with authenticated user name
-    mqtt.emit("FALSE");
-    const armRes = await app.request("/api/alarm/arm", {
-      method: "POST",
-      headers: { Cookie: cookieHeader },
-    });
-    expect(armRes.status).toBe(202);
-    await new Promise((resolve) => setTimeout(resolve, 15));
-    mqtt.emit("ALARM_ON");
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    // Sync armed state, then disarm via web API
+    mqtt.emit("TRUE");
 
-    expect(pushGateway.sent).toHaveLength(2);
-    expect(pushGateway.sent[1]?.payload).toMatchObject({
-      title: "Alarme Ligado",
-      body: "Sergio Pimenta ativou o alarme",
-    });
-
-    const unsubRes = await app.request("/api/push/unsubscribe", {
+    // Scheduling disarm reminder while armed returns 409
+    const armedReminderRes = await app.request("/api/push/disarm-reminder", {
       method: "POST",
       headers: {
         Cookie: cookieHeader,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ endpoint }),
+      body: JSON.stringify({ delayMinutes: 5 }),
     });
-    expect(unsubRes.status).toBe(200);
-    expect(await unsubRes.json()).toEqual({ ok: true });
+    expect(armedReminderRes.status).toBe(409);
+
+    const disarmRes = await app.request("/api/alarm/disarm", {
+      method: "POST",
+      headers: { Cookie: cookieHeader },
+    });
+    expect(disarmRes.status).toBe(202);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    mqtt.emit("ALARM_OFF");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(pushGateway.sent).toHaveLength(2);
+    expect(pushGateway.sent[1]?.payload).toMatchObject({
+      title: "Alarme Desligado",
+      body: "Sergio Pimenta desativou o alarme",
+    });
+
+    // User schedules 5 min reminder after disarming
+    const scheduleRes = await app.request("/api/push/disarm-reminder", {
+      method: "POST",
+      headers: {
+        Cookie: cookieHeader,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ delayMinutes: 5 }),
+    });
+    expect(scheduleRes.status).toBe(200);
+
+    // Advance clock 5 minutes and process due reminders
+    nowMs += 5 * 60_000;
+    await pushModule.processDueDisarmReminder();
+    expect(pushGateway.sent).toHaveLength(3);
+    expect(pushGateway.sent[2]?.payload).toMatchObject({
+      title: "Alarme ainda desarmado",
+    });
+
+    // Toggling notifyDisarm=false unsubscribes the device completely
+    const disableRes = await app.request("/api/push/subscriptions/preferences", {
+      method: "PATCH",
+      headers: {
+        Cookie: cookieHeader,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        endpoint,
+        notifyDisarm: false,
+        notifyEvents: true,
+        notifyAll: false,
+      }),
+    });
+    expect(disableRes.status).toBe(200);
+    expect(await disableRes.json()).toEqual({ subscribed: false, preferences: null });
   });
 });

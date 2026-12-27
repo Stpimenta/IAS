@@ -2,6 +2,11 @@ import type { AlarmEventDto, AlarmOrigin } from "../../../shared/alarm/contracts
 import type { Logger } from "../../shared/logging/logger.js";
 import { deliverPushBatch } from "../infrastructure/dispatch-push.js";
 import type { PushNotificationPayload } from "../models/push.model.js";
+import {
+  PHYSICAL_DISARM_DELAY_MINUTES,
+  PHYSICAL_DISARM_STEP,
+} from "../models/reminder-escalation.js";
+import type { DisarmReminderRepository } from "../repositories/disarm-reminder.repository.js";
 import type { PushGateway } from "../repositories/push-gateway.js";
 import type { PushSubscriptionRepository } from "../repositories/push-subscription.repository.js";
 
@@ -43,11 +48,42 @@ export class NotifyAlarmStateChangeUseCase {
   constructor(
     private readonly pushGateway: PushGateway,
     private readonly subscriptionRepository: PushSubscriptionRepository,
+    private readonly disarmReminderRepository: DisarmReminderRepository,
     private readonly logger: Logger,
     private readonly now: () => number = () => Date.now()
   ) {}
 
   async execute(event: AlarmEventDto): Promise<void> {
+    if (event.eventType !== "armed" && event.eventType !== "disarmed") {
+      return;
+    }
+
+    const nowMs = this.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    if (event.eventType === "armed") {
+      this.disarmReminderRepository.clear(nowIso);
+    } else if (event.origin === "physical") {
+      const disarmedAtMs = Date.parse(event.createdAt);
+      const baseMs = Number.isNaN(disarmedAtMs) ? nowMs : disarmedAtMs;
+      const nextNotifyAt = new Date(
+        baseMs + PHYSICAL_DISARM_DELAY_MINUTES * 60 * 1000
+      ).toISOString();
+
+      this.disarmReminderRepository.schedule({
+        origin: "physical",
+        userId: null,
+        userNameSnapshot: null,
+        disarmedAt: event.createdAt,
+        initialDelayMinutes: PHYSICAL_DISARM_DELAY_MINUTES,
+        nextNotifyAt,
+        escalationStep: PHYSICAL_DISARM_STEP,
+        updatedAt: nowIso,
+      });
+    } else {
+      this.disarmReminderRepository.clear(nowIso);
+    }
+
     if (!this.pushGateway.isEnabled()) {
       return;
     }
@@ -57,7 +93,7 @@ export class NotifyAlarmStateChangeUseCase {
       return;
     }
 
-    const subscriptions = this.subscriptionRepository.listAll();
+    const subscriptions = this.subscriptionRepository.listForAlarmEvents();
     if (subscriptions.length === 0) {
       return;
     }
@@ -67,7 +103,7 @@ export class NotifyAlarmStateChangeUseCase {
       payload,
       pushGateway: this.pushGateway,
       repository: this.subscriptionRepository,
-      nowIso: new Date(this.now()).toISOString(),
+      nowIso,
     });
 
     this.logger.info({

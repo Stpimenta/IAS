@@ -1,6 +1,11 @@
 import type { SqliteDatabase } from "../../shared/db.js";
 import { InfrastructureError } from "../../shared/errors/infrastructure-error.js";
-import type { PushSubscriptionRecord, UpsertPushSubscriptionInput } from "../models/push.model.js";
+import type {
+  DisarmReminderOrigin,
+  PushPreferences,
+  PushSubscriptionRecord,
+  UpsertPushSubscriptionInput,
+} from "../models/push.model.js";
 import type { PushSubscriptionRepository } from "../repositories/push-subscription.repository.js";
 
 interface PushSubscriptionRow {
@@ -10,6 +15,9 @@ interface PushSubscriptionRow {
   p256dh: string;
   auth: string;
   device_label: string;
+  notify_disarm: number;
+  notify_events: number;
+  notify_all: number;
   created_at: string;
   updated_at: string;
   last_used_at: string | null;
@@ -23,6 +31,9 @@ function mapRow(row: PushSubscriptionRow): PushSubscriptionRecord {
     p256dh: row.p256dh,
     auth: row.auth,
     deviceLabel: row.device_label,
+    notifyDisarm: row.notify_disarm === 1,
+    notifyEvents: row.notify_events === 1,
+    notifyAll: row.notify_all === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     lastUsedAt: row.last_used_at,
@@ -37,13 +48,16 @@ export class SqlitePushSubscriptionRepository implements PushSubscriptionReposit
       this.db
         .prepare(
           `INSERT INTO push_subscriptions (
-            id, user_id, endpoint, p256dh, auth, device_label, created_at, updated_at, last_used_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+            id, user_id, endpoint, p256dh, auth, device_label,
+            notify_disarm, notify_events, notify_all,
+            created_at, updated_at, last_used_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?, NULL)
           ON CONFLICT(endpoint) DO UPDATE SET
             user_id = excluded.user_id,
             p256dh = excluded.p256dh,
             auth = excluded.auth,
             device_label = excluded.device_label,
+            notify_disarm = 1,
             updated_at = excluded.updated_at`
         )
         .run(
@@ -89,6 +103,61 @@ export class SqlitePushSubscriptionRepository implements PushSubscriptionReposit
     }
   }
 
+  hasAnyForUser(userId: string): boolean {
+    try {
+      const row = this.db
+        .prepare(
+          "SELECT 1 AS found FROM push_subscriptions WHERE user_id = ? AND notify_disarm = 1 LIMIT 1"
+        )
+        .get(userId) as { found: number } | undefined;
+
+      return Boolean(row);
+    } catch (error) {
+      throw new InfrastructureError("Failed to check user push subscriptions", {
+        service: "sqlite",
+        cause: error,
+      });
+    }
+  }
+
+  updatePreferencesByEndpointForUser(
+    endpoint: string,
+    userId: string,
+    preferences: PushPreferences,
+    nowIso: string
+  ): PushSubscriptionRecord | null {
+    try {
+      const result = this.db
+        .prepare(
+          `UPDATE push_subscriptions
+           SET notify_disarm = ?,
+               notify_events = ?,
+               notify_all = ?,
+               updated_at = ?
+           WHERE endpoint = ? AND user_id = ?`
+        )
+        .run(
+          preferences.notifyDisarm ? 1 : 0,
+          preferences.notifyEvents ? 1 : 0,
+          preferences.notifyAll ? 1 : 0,
+          nowIso,
+          endpoint,
+          userId
+        );
+
+      if (result.changes === 0) {
+        return null;
+      }
+
+      return this.findByEndpointForUser(endpoint, userId);
+    } catch (error) {
+      throw new InfrastructureError("Failed to update push preferences", {
+        service: "sqlite",
+        cause: error,
+      });
+    }
+  }
+
   listByUserId(userId: string): PushSubscriptionRecord[] {
     try {
       const rows = this.db
@@ -98,6 +167,57 @@ export class SqlitePushSubscriptionRepository implements PushSubscriptionReposit
       return rows.map(mapRow);
     } catch (error) {
       throw new InfrastructureError("Failed to list user push subscriptions", {
+        service: "sqlite",
+        cause: error,
+      });
+    }
+  }
+
+  listForAlarmEvents(): PushSubscriptionRecord[] {
+    try {
+      const rows = this.db
+        .prepare(
+          `SELECT * FROM push_subscriptions
+           WHERE notify_events = 1 OR notify_all = 1
+           ORDER BY updated_at DESC`
+        )
+        .all() as PushSubscriptionRow[];
+
+      return rows.map(mapRow);
+    } catch (error) {
+      throw new InfrastructureError("Failed to list alarm-event push subscriptions", {
+        service: "sqlite",
+        cause: error,
+      });
+    }
+  }
+
+  listForDisarmReminder(
+    origin: DisarmReminderOrigin,
+    ownerUserId: string | null
+  ): PushSubscriptionRecord[] {
+    try {
+      if (origin === "web" && ownerUserId) {
+        const rows = this.db
+          .prepare(
+            `SELECT * FROM push_subscriptions
+             WHERE (user_id = ? AND notify_disarm = 1) OR notify_all = 1
+             ORDER BY updated_at DESC`
+          )
+          .all(ownerUserId) as PushSubscriptionRow[];
+        return rows.map(mapRow);
+      }
+
+      const rows = this.db
+        .prepare(
+          `SELECT * FROM push_subscriptions
+           WHERE notify_all = 1
+           ORDER BY updated_at DESC`
+        )
+        .all() as PushSubscriptionRow[];
+      return rows.map(mapRow);
+    } catch (error) {
+      throw new InfrastructureError("Failed to list disarm-reminder push subscriptions", {
         service: "sqlite",
         cause: error,
       });

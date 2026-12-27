@@ -5,6 +5,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import dotenv from "dotenv";
 import { Hono } from "hono";
+import type { AlarmState } from "../shared/alarm/contracts.js";
 import { createAlarmModule } from "./alarm/composition.js";
 import type { MqttGateway } from "./alarm/repositories/mqtt-gateway.js";
 import { createAuthModule } from "./auth/composition.js";
@@ -37,11 +38,14 @@ export function createServerApp(options: CreateServerAppOptions) {
     now: options.now,
   });
 
+  let getAlarmState = (): AlarmState => "unknown";
+
   const pushModule = createPushModule({
     db: options.db,
     config: options.config,
     logger: options.logger,
     requireSession: authModule.requireSession,
+    getAlarmState: () => getAlarmState(),
     pushGateway: options.pushGateway,
     now: options.now,
   });
@@ -58,6 +62,8 @@ export function createServerApp(options: CreateServerAppOptions) {
     },
     now: options.now,
   });
+
+  getAlarmState = () => alarmModule.coordinator.getStatus().state;
 
   app.route("/api/auth", authModule.routes);
   app.route("/api/push", pushModule.routes);
@@ -138,7 +144,7 @@ if (isMainModule()) {
     });
   }
 
-  const { app, alarmModule } = createServerApp({
+  const { app, alarmModule, pushModule } = createServerApp({
     config,
     db,
     logger,
@@ -146,6 +152,7 @@ if (isMainModule()) {
   });
 
   alarmModule.start();
+  pushModule.start();
 
   const server = serve(
     {
@@ -180,6 +187,7 @@ if (isMainModule()) {
       context: { signal },
     });
 
+    pushModule.stop();
     await alarmModule.stop();
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
