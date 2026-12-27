@@ -133,10 +133,10 @@ Web / Telegram / Auto-Arm / Schedule
 
 ## 4. Fluxo de autenticação
 
-1. **Login**: `POST /api/auth/login` → valida entrada com Zod → autentica na `ibpvApi` (`POST /Login`) → valida `alarmAuth === 'True'` e `exp` → consulta `GET /Usuario/{id}` para obter `nome` → cria/atualiza usuário no SQLite e gera sessão opaca de 256 bits (salva apenas **hash SHA-256** no banco). Cookie `HttpOnly`, `SameSite=Lax`, `Secure` em produção.
-2. **Cada requisição protegida**: lê cookie → calcula hash → verifica no SQLite se sessão existe, não foi revogada e não expirou por inatividade (12h) → atualiza `last_seen_at`.
-3. **Logout**: revoga a sessão imediatamente no SQLite e limpa o cookie.
-4. **Melhorias planejadas na `ibpvApi`**: validação criptográfica de assinatura, `exp` em UTC e `iss`/`aud` estão documentadas no [TODO.md](./TODO.md).
+1. **Login**: `POST /api/auth/login` → rate limit → valida entrada com Zod → autentica na `ibpvApi` (`POST /Login`) → valida assinatura `ES256` via `/.well-known/jwks.json`, `iss`, `aud`, `exp`/`nbf` e `alarmAuth === 'True'` → cria/atualiza usuário no SQLite e gera sessão opaca de 256 bits (salva apenas **hash SHA-256** no banco, validade sliding de **21 dias** com teto absoluto de **60 dias**). Cookie `HttpOnly`, `SameSite=Lax`, `Secure` em produção.
+2. **Cada requisição protegida**: lê cookie → calcula hash → verifica no SQLite se sessão existe, não foi revogada e não expirou (nem por inatividade de 21d nem pelo teto absoluto de 60d) → quando passa do throttle (6h), renova `last_seen_at`/`expires_at` e reenvia `Set-Cookie` com o novo `Max-Age`.
+3. **Revalidação de acesso**: ao abrir/voltar ao app (`GET /api/auth/session` + `visibilitychange`), antes de armar/desarmar e antes de disparar Web Push (> 6h sem checagem), o IAS consulta `GET /api/internal/users/{id}/access` (`X-Service-Key`). Se o usuário estiver inativo, sem `alarmAuth` ou ausente, revoga todas as sessões, remove `push_subscriptions` e encerra streams SSE (`session_revoked`). Em indisponibilidade transitória da `ibpvApi`, preserva a sessão ativa (fail-open).
+4. **Logout**: revoga a sessão imediatamente no SQLite e limpa o cookie.
 
 ---
 

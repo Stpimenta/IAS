@@ -15,6 +15,7 @@ export interface AlarmRoutesDependencies {
   logger: Logger;
   broadcaster: AlarmBroadcaster;
   requireSession: MiddlewareHandler<AuthEnv>;
+  requireActiveAccess?: MiddlewareHandler<AuthEnv>;
   armAlarmUseCase: ArmAlarmUseCase;
   disarmAlarmUseCase: DisarmAlarmUseCase;
   getAlarmStatusUseCase: GetAlarmStatusUseCase;
@@ -54,7 +55,9 @@ export function createAlarmRoutes(deps: AlarmRoutesDependencies): Hono<AuthEnv> 
     return c.json(result.data, 200);
   });
 
-  app.use("/alarm/*", deps.requireSession);
+  app.use("/alarm/status", deps.requireSession);
+  app.use("/alarm/arm", deps.requireActiveAccess ?? deps.requireSession);
+  app.use("/alarm/disarm", deps.requireActiveAccess ?? deps.requireSession);
   app.use("/history", deps.requireSession);
   app.use("/events", deps.requireSession);
   app.use("/debug/*", deps.requireSession);
@@ -186,6 +189,7 @@ export function createAlarmRoutes(deps: AlarmRoutesDependencies): Hono<AuthEnv> 
   });
 
   app.get("/events", (c) => {
+    const session = c.get("authSession");
     c.header("Cache-Control", "no-cache, no-transform");
     c.header("Connection", "keep-alive");
     c.header("X-Accel-Buffering", "no");
@@ -193,40 +197,69 @@ export function createAlarmRoutes(deps: AlarmRoutesDependencies): Hono<AuthEnv> 
     return streamSSE(c, async (stream) => {
       let closed = false;
       let eventSeq = 0;
+      let writeChain: Promise<unknown> = Promise.resolve();
+      let resolveDone!: () => void;
+      const donePromise = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      let unsubscribe = () => {};
+
+      const cleanup = () => {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        clearInterval(heartbeat);
+        unsubscribe();
+        resolveDone();
+      };
 
       const sendEvent = (eventName: string, data: unknown) => {
         if (closed) {
           return;
         }
         eventSeq += 1;
-        void stream.writeSSE({
-          id: String(eventSeq),
-          event: eventName,
-          data: JSON.stringify(data),
-        });
+        const seq = String(eventSeq);
+        const serialized = JSON.stringify(data);
+        writeChain = writeChain
+          .then(() =>
+            stream.writeSSE({
+              id: seq,
+              event: eventName,
+              data: serialized,
+            })
+          )
+          .catch(() => {});
       };
 
-      const unsubscribe = deps.broadcaster.subscribe((payload) => {
-        sendEvent(payload.event, payload.data);
-      });
+      const heartbeat = setInterval(() => {
+        if (!closed) {
+          writeChain = writeChain
+            .then(() => stream.write(": heartbeat\n\n"))
+            .catch(() => {});
+        }
+      }, 25000);
+
+      unsubscribe = deps.broadcaster.subscribe(
+        (payload) => {
+          sendEvent(payload.event, payload.data);
+        },
+        {
+          userId: session?.user.id,
+          close: () => {
+            void writeChain.finally(() => {
+              cleanup();
+              void stream.close().catch(() => {});
+            });
+          },
+        }
+      );
 
       const initialStatus = deps.getAlarmStatusUseCase.execute();
       sendEvent("status", initialStatus);
 
-      const heartbeat = setInterval(() => {
-        if (!closed) {
-          void stream.write(": heartbeat\n\n");
-        }
-      }, 25000);
-
-      await new Promise<void>((resolve) => {
-        stream.onAbort(() => {
-          closed = true;
-          clearInterval(heartbeat);
-          unsubscribe();
-          resolve();
-        });
-      });
+      stream.onAbort(cleanup);
+      await donePromise;
     });
   });
 

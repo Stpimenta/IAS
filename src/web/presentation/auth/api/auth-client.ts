@@ -21,6 +21,10 @@ function translateAuthErrorCode(code: string): string {
       return "Você não tem permissão para acessar o sistema de alarme.";
     case "SESSION_EXPIRED":
       return "Sua sessão expirou. Faça login novamente.";
+    case "ACCESS_REVOKED":
+      return "Seu acesso ao alarme foi revogado. Fale com o administrador.";
+    case "TOO_MANY_REQUESTS":
+      return "Muitas tentativas de login. Aguarde um minuto e tente novamente.";
     case "INVALID_INPUT":
       return "Informe um e-mail válido e sua senha.";
     case "SERVICE_UNAVAILABLE":

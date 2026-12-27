@@ -7,6 +7,7 @@ export interface CreateSessionInput {
   createdAt: string;
   lastSeenAt: string;
   expiresAt: string;
+  maxExpiresAt: string;
 }
 
 export interface SessionWithUser {
@@ -20,4 +21,6 @@ export interface SessionRepository {
   touch(sessionId: string, lastSeenAt: string, expiresAt: string): void;
   revokeById(sessionId: string, revokedAt: string): void;
   revokeByTokenHash(tokenHash: string, revokedAt: string): SessionWithUser | null;
+  revokeAllByUserId(userId: string, revokedAt: string): number;
+  deleteStale(cutoffIso: string): number;
 }

@@ -24,6 +24,7 @@ export interface CreateAlarmModuleDependencies {
   config: AppConfig;
   logger: Logger;
   requireSession: MiddlewareHandler<AuthEnv>;
+  requireActiveAccess?: MiddlewareHandler<AuthEnv>;
   authEventRepository: AuthEventRepository;
   mqttGateway?: MqttGateway;
   onAlarmStateChanged?: (event: AlarmEventDto) => void;
@@ -78,6 +79,7 @@ export function createAlarmModule(deps: CreateAlarmModuleDependencies) {
     logger: deps.logger,
     broadcaster,
     requireSession: deps.requireSession,
+    requireActiveAccess: deps.requireActiveAccess,
     armAlarmUseCase,
     disarmAlarmUseCase,
     getAlarmStatusUseCase,

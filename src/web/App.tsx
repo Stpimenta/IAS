@@ -23,7 +23,7 @@ import { NotificationsModal } from "./presentation/push/components/Notifications
 interface AlarmDashboardProps {
   user: AuthUserDto;
   onLogout: () => void;
-  onUnauthorized: () => void;
+  onUnauthorized: (reason?: "expired" | "revoked") => void;
 }
 
 function AlarmDashboard({ user, onLogout, onUnauthorized }: AlarmDashboardProps) {
@@ -200,7 +200,9 @@ export function App() {
           }
         } else {
           setUser(null);
-          if (session.expired) {
+          if (session.revoked) {
+            setLoginNotice("Seu acesso ao alarme foi revogado. Fale com o administrador.");
+          } else if (session.expired) {
             setLoginNotice("Sua sessão expirou por inatividade. Faça login novamente.");
           }
           if (window.location.pathname !== "/login") {
@@ -224,13 +226,50 @@ export function App() {
     };
   }, []);
 
-  const handleUnauthorized = useCallback(() => {
+  const handleUnauthorized = useCallback((reason: "expired" | "revoked" = "expired") => {
     setUser(null);
-    setLoginNotice("Sua sessão expirou. Faça login novamente.");
+    setLoginNotice(
+      reason === "revoked"
+        ? "Seu acesso ao alarme foi revogado. Fale com o administrador."
+        : "Sua sessão expirou. Faça login novamente."
+    );
     if (window.location.pathname !== "/login") {
       window.history.replaceState(null, "", "/login");
     }
   }, []);
+
+  useEffect(() => {
+    if (!user) {
+      return;
+    }
+
+    let lastVisibilityCheckMs = Date.now();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastVisibilityCheckMs < 60_000) {
+        return;
+      }
+      lastVisibilityCheckMs = now;
+
+      void fetchSession()
+        .then((session) => {
+          if (session.authenticated && session.user) {
+            setUser(session.user);
+            return;
+          }
+          handleUnauthorized(session.revoked ? "revoked" : "expired");
+        })
+        .catch(() => {});
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [user, handleUnauthorized]);
 
   const handleLogout = useCallback(() => {
     void logoutSession().finally(() => {

@@ -14,11 +14,13 @@ interface SessionJoinRow {
   session_created_at: string;
   session_last_seen_at: string;
   session_expires_at: string;
+  session_max_expires_at: string | null;
   session_revoked_at: string | null;
   user_id: string;
   user_external_id: string;
   user_email: string;
   user_name: string;
+  user_last_revalidated_at: string | null;
   user_created_at: string;
   user_updated_at: string;
 }
@@ -31,6 +33,7 @@ function mapJoinRow(row: SessionJoinRow): SessionWithUser {
     createdAt: row.session_created_at,
     lastSeenAt: row.session_last_seen_at,
     expiresAt: row.session_expires_at,
+    maxExpiresAt: row.session_max_expires_at,
     revokedAt: row.session_revoked_at,
   };
   const user: UserRecord = {
@@ -38,6 +41,7 @@ function mapJoinRow(row: SessionJoinRow): SessionWithUser {
     externalId: row.user_external_id,
     email: row.user_email,
     name: row.user_name,
+    lastRevalidatedAt: row.user_last_revalidated_at,
     createdAt: row.user_created_at,
     updatedAt: row.user_updated_at,
   };
@@ -58,8 +62,9 @@ export class SqliteSessionRepository implements SessionRepository {
             created_at,
             last_seen_at,
             expires_at,
+            max_expires_at,
             revoked_at
-          ) VALUES (?, ?, ?, ?, ?, ?, NULL)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`
         )
         .run(
           input.id,
@@ -67,7 +72,8 @@ export class SqliteSessionRepository implements SessionRepository {
           input.tokenHash,
           input.createdAt,
           input.lastSeenAt,
-          input.expiresAt
+          input.expiresAt,
+          input.maxExpiresAt
         );
 
       return {
@@ -77,6 +83,7 @@ export class SqliteSessionRepository implements SessionRepository {
         createdAt: input.createdAt,
         lastSeenAt: input.lastSeenAt,
         expiresAt: input.expiresAt,
+        maxExpiresAt: input.maxExpiresAt,
         revokedAt: null,
       };
     } catch (error) {
@@ -98,11 +105,13 @@ export class SqliteSessionRepository implements SessionRepository {
             s.created_at AS session_created_at,
             s.last_seen_at AS session_last_seen_at,
             s.expires_at AS session_expires_at,
+            s.max_expires_at AS session_max_expires_at,
             s.revoked_at AS session_revoked_at,
             u.id AS user_id,
             u.external_id AS user_external_id,
             u.email AS user_email,
             u.name AS user_name,
+            u.last_revalidated_at AS user_last_revalidated_at,
             u.created_at AS user_created_at,
             u.updated_at AS user_updated_at
            FROM sessions s
@@ -175,6 +184,44 @@ export class SqliteSessionRepository implements SessionRepository {
         throw error;
       }
       throw new InfrastructureError("Failed to revoke session by token", {
+        service: "sqlite",
+        cause: error,
+      });
+    }
+  }
+
+  revokeAllByUserId(userId: string, revokedAt: string): number {
+    try {
+      const result = this.db
+        .prepare(
+          `UPDATE sessions
+           SET revoked_at = ?
+           WHERE user_id = ? AND revoked_at IS NULL`
+        )
+        .run(revokedAt, userId);
+
+      return result.changes;
+    } catch (error) {
+      throw new InfrastructureError("Failed to revoke user sessions", {
+        service: "sqlite",
+        cause: error,
+      });
+    }
+  }
+
+  deleteStale(cutoffIso: string): number {
+    try {
+      const result = this.db
+        .prepare(
+          `DELETE FROM sessions
+           WHERE expires_at < ?
+              OR (revoked_at IS NOT NULL AND revoked_at < ?)`
+        )
+        .run(cutoffIso, cutoffIso);
+
+      return result.changes;
+    } catch (error) {
+      throw new InfrastructureError("Failed to prune stale sessions", {
         service: "sqlite",
         cause: error,
       });

@@ -254,6 +254,21 @@ export class SqlitePushSubscriptionRepository implements PushSubscriptionReposit
     }
   }
 
+  deleteAllByUserId(userId: string): number {
+    try {
+      const result = this.db
+        .prepare("DELETE FROM push_subscriptions WHERE user_id = ?")
+        .run(userId);
+
+      return result.changes;
+    } catch (error) {
+      throw new InfrastructureError("Failed to delete user push subscriptions", {
+        service: "sqlite",
+        cause: error,
+      });
+    }
+  }
+
   deleteById(id: string): void {
     try {
       this.db.prepare("DELETE FROM push_subscriptions WHERE id = ?").run(id);

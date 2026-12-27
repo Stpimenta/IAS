@@ -11,6 +11,7 @@ import {
   type AlarmEventDto,
   type AlarmHistoryResponse,
   type AlarmStatusResponse,
+  type ApiErrorResponse,
   type CommandAction,
   type DebugDiagnosticsResponse,
   type EspProbeResponse,
@@ -26,9 +27,17 @@ export class ApiClientError extends Error {
 }
 
 export class ApiUnauthorizedError extends ApiClientError {
-  constructor(message = "Sua sessão expirou. Faça login novamente.") {
+  readonly reason: "expired" | "revoked";
+
+  constructor(
+    reason: "expired" | "revoked" = "expired",
+    message = reason === "revoked"
+      ? "Seu acesso ao alarme foi revogado. Fale com o administrador."
+      : "Sua sessão expirou. Faça login novamente."
+  ) {
     super(message);
     this.name = "ApiUnauthorizedError";
+    this.reason = reason;
   }
 }
 
@@ -44,7 +53,16 @@ export async function parseJsonResponse<T>(
   }
 
   if (response.status === 401) {
-    throw new ApiUnauthorizedError();
+    const code =
+      body &&
+      typeof body === "object" &&
+      "error" in body &&
+      body.error &&
+      typeof body.error === "object" &&
+      "code" in body.error
+        ? String((body as ApiErrorResponse).error.code)
+        : "";
+    throw new ApiUnauthorizedError(code === "ACCESS_REVOKED" ? "revoked" : "expired");
   }
 
   if (!response.ok) {
@@ -105,6 +123,7 @@ export interface AlarmStreamHandlers {
   onStatus: (status: AlarmStatusResponse) => void;
   onHistoryEvent: (event: AlarmEventDto) => void;
   onCommandUpdate: (update: SseCommandUpdateEvent) => void;
+  onSessionRevoked?: () => void;
 }
 
 export function subscribeAlarmEvents(handlers: AlarmStreamHandlers): () => void {
@@ -143,6 +162,11 @@ export function subscribeAlarmEvents(handlers: AlarmStreamHandlers): () => void 
     } catch {
       // Ignore malformed SSE event frame
     }
+  });
+
+  source.addEventListener("session_revoked", () => {
+    source.close();
+    handlers.onSessionRevoked?.();
   });
 
   return () => {

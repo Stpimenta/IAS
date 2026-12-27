@@ -55,12 +55,13 @@ Objetivo: proteger todas as rotas do alarme mantendo a **`ibpvApi`** como autent
   - [x] Bloqueio de rotas protegidas sem sessão válida (HTTP `401`).
   - [x] Redação de tokens/senhas no logger.
 
-### Melhorias futuras na `ibpvApi` (validação de token e segurança — a fazer em breve)
-- [ ] **Assinatura criptográfica do JWT**: validar assinatura no IAS (chave compartilhada ou RS256/ES256 + JWKS), em vez de apenas decodificar o payload Base64.
-- [ ] **Expiração em UTC**: gerar `exp`, `iat` e `nbf` em **UTC** (`DateTime.UtcNow`) na `ibpvApi` (substituindo `DateTime.Now` em horário local).
-- [ ] **Claims `iss` e `aud`**: incluir `issuer` e `audience` na emissão pela `ibpvApi` e validá-los explicitamente no cliente `ibpv.client.ts`.
-- [ ] **Revalidação/revogação de acesso**: criar endpoint na `ibpvApi` (ou refresh token curto) para o IAS revalidar se `alarmAuth` continua ativo em sessões existentes.
-- [ ] **Rate limiting no `/Login`**: proteção contra força bruta tanto na `ibpvApi` quanto na rota `/api/auth/login` do IAS.
+### Melhorias na `ibpvApi` e Sessão Persistente PWA (concluído)
+- [x] **Assinatura criptográfica do JWT**: validar assinatura `ES256` no IAS via `/.well-known/jwks.json` (`JwksJwtVerifier`).
+- [x] **Expiração em UTC**: `exp`, `iat` e `nbf` emitidos em **UTC** (`DateTime.UtcNow`) na `ibpvApi`.
+- [x] **Claims `iss` e `aud`**: incluídos na emissão pela `ibpvApi` e validados explicitamente no cliente `JwksJwtVerifier`.
+- [x] **Revalidação/revogação de acesso**: endpoint interno `GET /api/internal/users/{id}/access` (`X-Service-Key`) consultado na abertura/retorno ao PWA, antes de armar/desarmar e antes de Web Push (> 6h); revogação limpa sessões, `push_subscriptions` e encerra streams SSE.
+- [x] **Rate limiting no `/Login`**: proteção contra força bruta na `ibpvApi` e na rota `/api/auth/login` do IAS.
+- [x] **Sessão persistente para PWA (21d/60d)**: sliding expiration de 21 dias com teto absoluto de 60 dias, reenvio de `Set-Cookie` com throttle de 6h e listener `visibilitychange` no front.
 
 ---
 

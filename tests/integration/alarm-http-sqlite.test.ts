@@ -1,7 +1,7 @@
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { MqttGateway, MqttIncomingMessage } from "../../src/server/alarm/repositories/mqtt-gateway.js";
-import type { IbpvAuthResult } from "../../src/server/auth/models/auth.model.js";
+import type { IbpvAuthResult, IbpvUserAccessResult } from "../../src/server/auth/models/auth.model.js";
 import type { IbpvAuthClient } from "../../src/server/auth/repositories/ibpv-auth.client.js";
 import type {
   PushDeliveryOutcome,
@@ -59,8 +59,18 @@ class IntegrationFakeIbpvClient implements IbpvAuthClient {
     },
   };
 
+  nextAccessResult: IbpvUserAccessResult = {
+    status: "allowed",
+    name: "Sergio Pimenta",
+    email: "sergio@ibpv.org",
+  };
+
   async authenticate(): Promise<IbpvAuthResult> {
     return this.nextResult;
+  }
+
+  async checkUserAccess(): Promise<IbpvUserAccessResult> {
+    return this.nextAccessResult;
   }
 }
 
@@ -579,5 +589,247 @@ describe("HTTP + SQLite + SSE integration (with ibpvApi auth)", () => {
     });
     expect(disableRes.status).toBe(200);
     expect(await disableRes.json()).toEqual({ subscribed: false, preferences: null });
+  });
+
+  it("slides session cookie after throttle, revokes access + SSE + push on denial, and rate-limits login", async () => {
+    const db: SqliteDatabase = openDatabase(":memory:");
+    runMigrations(db, path.resolve("migrations"));
+
+    let nowMs = Date.parse("2026-12-26T22:00:00.000Z");
+    const config = loadConfig({
+      NODE_ENV: "test",
+      COMMAND_COOLDOWN_MS: "0",
+      COMMAND_TIMEOUT_MS: "2000",
+      SESSION_INACTIVITY_DAYS: "21",
+      SESSION_MAX_LIFETIME_DAYS: "60",
+      SESSION_REFRESH_THROTTLE_MINUTES: "360",
+      ACCESS_REVALIDATE_COOLDOWN_SECONDS: "60",
+      PUSH_REVALIDATE_MAX_AGE_HOURS: "6",
+    });
+    const logger = createLogger("test", () => {});
+    const mqtt = new IntegrationFakeMqttGateway();
+    const ibpv = new IntegrationFakeIbpvClient();
+    const pushGateway = new IntegrationFakePushGateway();
+
+    const { app, alarmModule, pushModule } = createServerApp({
+      config,
+      db,
+      logger,
+      mqttGateway: mqtt,
+      ibpvAuthClient: ibpv,
+      pushGateway,
+      now: () => nowMs,
+    });
+    alarmModule.start();
+
+    cleanups.push(async () => {
+      pushModule.stop();
+      await alarmModule.stop();
+      db.close();
+    });
+
+    mqtt.emit("FALSE");
+
+    const loginRes = await app.request("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "sergio@ibpv.org", password: "valid-password" }),
+    });
+    expect(loginRes.status).toBe(200);
+    const cookieHeader = extractSessionCookie(loginRes.headers.get("set-cookie"));
+
+    // Register push subscription for user
+    const subRes = await app.request("/api/push/subscriptions", {
+      method: "POST",
+      headers: {
+        Cookie: cookieHeader,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        endpoint: "https://fcm.googleapis.com/fcm/send/device-revoke-test",
+        keys: {
+          p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8p8REfXRs",
+          auth: "tBHItJI5svbpC7-H2zQ",
+        },
+        deviceLabel: "iPhone",
+      }),
+    });
+    expect(subRes.status).toBe(201);
+    await app.request("/api/push/subscriptions/preferences", {
+      method: "PATCH",
+      headers: {
+        Cookie: cookieHeader,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        endpoint: "https://fcm.googleapis.com/fcm/send/device-revoke-test",
+        notifyDisarm: true,
+        notifyEvents: true,
+        notifyAll: false,
+      }),
+    });
+
+    // Immediate session check -> does not re-set cookie inside 6h throttle
+    const sessionEarly = await app.request("/api/auth/session", {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(sessionEarly.status).toBe(200);
+    expect(sessionEarly.headers.get("set-cookie")).toBeNull();
+
+    // Advance 7h -> refreshes cookie Max-Age
+    nowMs += 7 * 3600 * 1000;
+    const sessionRefreshed = await app.request("/api/auth/session", {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(sessionRefreshed.status).toBe(200);
+    expect(sessionRefreshed.headers.get("set-cookie")).toContain("ias_session=");
+
+    // Open SSE stream
+    const sseController = new AbortController();
+    const sseRes = await app.request("/api/events", {
+      headers: { Cookie: cookieHeader },
+      signal: sseController.signal,
+    });
+    expect(sseRes.status).toBe(200);
+    const sseReader = sseRes.body!.getReader();
+    await sseReader.read(); // initial status event
+
+    // Advance past 60s revalidation cooldown and revoke alarmAuth in ibpvApi
+    nowMs += 120_000;
+    ibpv.nextAccessResult = { status: "revoked", reason: "alarm_auth_revoked" };
+
+    // Arm command must fail with 401 ACCESS_REVOKED and disconnect SSE + delete push subs
+    const armRevokedRes = await app.request("/api/alarm/arm", {
+      method: "POST",
+      headers: { Cookie: cookieHeader },
+    });
+    expect(armRevokedRes.status).toBe(401);
+    expect(await armRevokedRes.json()).toMatchObject({
+      error: { code: "ACCESS_REVOKED" },
+    });
+    expect(mqtt.pulseCalls).toHaveLength(0);
+
+    const sseNext = await sseReader.read();
+    const sseText = new TextDecoder().decode(sseNext.value ?? new Uint8Array());
+    expect(sseText).toContain("event: session_revoked");
+    sseController.abort();
+    await sseReader.cancel().catch(() => {});
+
+    // Physical state change does NOT send push to revoked user
+    mqtt.emit("ALARM_ON");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pushGateway.sent).toHaveLength(0);
+
+    // Rate limiting on /api/auth/login (max 10 attempts per 60s per IP)
+    for (let i = 0; i < 9; i += 1) {
+      const res = await app.request("/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "203.0.113.50",
+        },
+        body: JSON.stringify({ email: "sergio@ibpv.org", password: "valid-password" }),
+      });
+      expect(res.status).toBe(200);
+    }
+    const tenthRes = await app.request("/api/auth/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-For": "203.0.113.50",
+      },
+      body: JSON.stringify({ email: "sergio@ibpv.org", password: "valid-password" }),
+    });
+    expect(tenthRes.status).toBe(200);
+
+    const limitedRes = await app.request("/api/auth/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-For": "203.0.113.50",
+      },
+      body: JSON.stringify({ email: "sergio@ibpv.org", password: "valid-password" }),
+    });
+    expect(limitedRes.status).toBe(429);
+    expect(await limitedRes.json()).toMatchObject({
+      error: { code: "TOO_MANY_REQUESTS" },
+    });
+  });
+
+  it("filters out revoked push subscribers when > 6h elapsed since last revalidation (4A)", async () => {
+    const db: SqliteDatabase = openDatabase(":memory:");
+    runMigrations(db, path.resolve("migrations"));
+
+    let nowMs = Date.parse("2026-12-26T22:00:00.000Z");
+    const config = loadConfig({
+      NODE_ENV: "test",
+      COMMAND_COOLDOWN_MS: "0",
+      PUSH_REVALIDATE_MAX_AGE_HOURS: "6",
+    });
+    const logger = createLogger("test", () => {});
+    const mqtt = new IntegrationFakeMqttGateway();
+    const ibpv = new IntegrationFakeIbpvClient();
+    const pushGateway = new IntegrationFakePushGateway();
+
+    const { app, alarmModule, pushModule } = createServerApp({
+      config,
+      db,
+      logger,
+      mqttGateway: mqtt,
+      ibpvAuthClient: ibpv,
+      pushGateway,
+      now: () => nowMs,
+    });
+    alarmModule.start();
+
+    cleanups.push(async () => {
+      pushModule.stop();
+      await alarmModule.stop();
+      db.close();
+    });
+
+    mqtt.emit("FALSE");
+
+    const loginRes = await app.request("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "sergio@ibpv.org", password: "valid-password" }),
+    });
+    const cookieHeader = extractSessionCookie(loginRes.headers.get("set-cookie"));
+
+    const endpoint = "https://fcm.googleapis.com/fcm/send/device-4a-test";
+    await app.request("/api/push/subscriptions", {
+      method: "POST",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        endpoint,
+        keys: {
+          p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8p8REfXRs",
+          auth: "tBHItJI5svbpC7-H2zQ",
+        },
+        deviceLabel: "Chrome",
+      }),
+    });
+    await app.request("/api/push/subscriptions/preferences", {
+      method: "PATCH",
+      headers: { Cookie: cookieHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        endpoint,
+        notifyDisarm: true,
+        notifyEvents: true,
+        notifyAll: false,
+      }),
+    });
+
+    // Advance 7h (> 6h max age) and revoke access in ibpvApi WITHOUT user opening IAS
+    nowMs += 7 * 3600 * 1000;
+    ibpv.nextAccessResult = { status: "revoked", reason: "user_inactive" };
+
+    // Physical state change triggers push notification -> revalidates, cleans subscription, sends 0 pushes
+    mqtt.emit("ALARM_ON");
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    expect(pushGateway.sent).toHaveLength(0);
+    expect(pushModule.subscriptionRepository.listAll()).toHaveLength(0);
   });
 });

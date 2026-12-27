@@ -6,6 +6,7 @@ export type BusinessErrorCategory =
   | "forbidden"
   | "not_found"
   | "conflict"
+  | "rate_limited"
   | "business";
 
 export type BusinessErrorCode =
@@ -13,6 +14,8 @@ export type BusinessErrorCode =
   | "INVALID_CREDENTIALS"
   | "UNAUTHORIZED"
   | "SESSION_EXPIRED"
+  | "ACCESS_REVOKED"
+  | "TOO_MANY_REQUESTS"
   | "ALARM_AUTH_DENIED"
   | "ESP_OFFLINE"
   | "ESP_STATE_UNKNOWN"

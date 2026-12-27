@@ -1,7 +1,10 @@
 import type { AlarmEventDto, AlarmOrigin } from "../../../shared/alarm/contracts.js";
 import type { Logger } from "../../shared/logging/logger.js";
 import { deliverPushBatch } from "../infrastructure/dispatch-push.js";
-import type { PushNotificationPayload } from "../models/push.model.js";
+import type {
+  PushNotificationPayload,
+  PushSubscriptionRecord,
+} from "../models/push.model.js";
 import {
   PHYSICAL_DISARM_DELAY_MINUTES,
   PHYSICAL_DISARM_STEP,
@@ -44,13 +47,18 @@ export function buildAlarmStatePushPayload(event: AlarmEventDto): PushNotificati
   };
 }
 
+export type FilterAuthorizedSubscriptions = (
+  subscriptions: PushSubscriptionRecord[]
+) => Promise<PushSubscriptionRecord[]>;
+
 export class NotifyAlarmStateChangeUseCase {
   constructor(
     private readonly pushGateway: PushGateway,
     private readonly subscriptionRepository: PushSubscriptionRepository,
     private readonly disarmReminderRepository: DisarmReminderRepository,
     private readonly logger: Logger,
-    private readonly now: () => number = () => Date.now()
+    private readonly now: () => number = () => Date.now(),
+    private readonly filterAuthorizedSubscriptions?: FilterAuthorizedSubscriptions
   ) {}
 
   async execute(event: AlarmEventDto): Promise<void> {
@@ -93,7 +101,14 @@ export class NotifyAlarmStateChangeUseCase {
       return;
     }
 
-    const subscriptions = this.subscriptionRepository.listForAlarmEvents();
+    const rawSubscriptions = this.subscriptionRepository.listForAlarmEvents();
+    if (rawSubscriptions.length === 0) {
+      return;
+    }
+
+    const subscriptions = this.filterAuthorizedSubscriptions
+      ? await this.filterAuthorizedSubscriptions(rawSubscriptions)
+      : rawSubscriptions;
     if (subscriptions.length === 0) {
       return;
     }

@@ -20,15 +20,28 @@ export interface LoginUseCaseDependencies {
   sessionRepository: SessionRepository;
   authEventRepository: AuthEventRepository;
   sessionSecret: string;
-  inactivityHours: number;
+  inactivityHours?: number;
+  inactivityMs?: number;
+  maxLifetimeMs?: number;
   now?: () => number;
 }
 
+const DEFAULT_INACTIVITY_MS = 21 * 24 * 3600 * 1000;
+const DEFAULT_MAX_LIFETIME_MS = 60 * 24 * 3600 * 1000;
+
 export class LoginUseCase {
   private readonly now: () => number;
+  private readonly inactivityMs: number;
+  private readonly maxLifetimeMs: number;
 
   constructor(private readonly deps: LoginUseCaseDependencies) {
     this.now = deps.now ?? (() => Date.now());
+    this.inactivityMs =
+      deps.inactivityMs ??
+      (deps.inactivityHours !== undefined
+        ? deps.inactivityHours * 3600 * 1000
+        : DEFAULT_INACTIVITY_MS);
+    this.maxLifetimeMs = deps.maxLifetimeMs ?? DEFAULT_MAX_LIFETIME_MS;
   }
 
   async execute(rawInput: unknown): Promise<LoginResult> {
@@ -75,12 +88,14 @@ export class LoginUseCase {
       email: authResult.identity.email,
       name: authResult.identity.name,
       nowIso,
+      lastRevalidatedAt: nowIso,
     });
 
     const token = generateOpaqueToken();
     const tokenHash = hashSessionToken(token, this.deps.sessionSecret);
-    const maxAgeSeconds = this.deps.inactivityHours * 3600;
-    const expiresAt = new Date(nowMs + maxAgeSeconds * 1000).toISOString();
+    const maxExpiresAtMs = nowMs + this.maxLifetimeMs;
+    const expiresAtMs = Math.min(nowMs + this.inactivityMs, maxExpiresAtMs);
+    const maxAgeSeconds = Math.max(1, Math.floor((expiresAtMs - nowMs) / 1000));
 
     this.deps.sessionRepository.create({
       id: crypto.randomUUID(),
@@ -88,7 +103,8 @@ export class LoginUseCase {
       tokenHash,
       createdAt: nowIso,
       lastSeenAt: nowIso,
-      expiresAt,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      maxExpiresAt: new Date(maxExpiresAtMs).toISOString(),
     });
 
     this.deps.authEventRepository.insert({

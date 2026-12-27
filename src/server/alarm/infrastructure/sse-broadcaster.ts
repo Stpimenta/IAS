@@ -7,18 +7,30 @@ import type {
   AlarmBroadcaster,
   AlarmSseEvent,
   SseClientSend,
+  SseSubscriptionOptions,
 } from "../repositories/alarm-broadcaster.js";
+
+interface SseSubscriberEntry {
+  send: SseClientSend;
+  userId?: string;
+  close?: () => void;
+}
 
 /**
  * In-memory SSE pub/sub hub keeping connected browser sessions synchronized in real time.
  */
 export class SseAlarmBroadcaster implements AlarmBroadcaster {
-  private readonly subscribers = new Set<SseClientSend>();
+  private readonly subscribers = new Set<SseSubscriberEntry>();
 
-  subscribe(send: SseClientSend): () => void {
-    this.subscribers.add(send);
+  subscribe(send: SseClientSend, options?: SseSubscriptionOptions): () => void {
+    const entry: SseSubscriberEntry = {
+      send,
+      userId: options?.userId,
+      close: options?.close,
+    };
+    this.subscribers.add(entry);
     return () => {
-      this.subscribers.delete(send);
+      this.subscribers.delete(entry);
     };
   }
 
@@ -34,16 +46,35 @@ export class SseAlarmBroadcaster implements AlarmBroadcaster {
     this.emit({ event: "command_update", data: update });
   }
 
+  disconnectUser(userId: string, reason: string): void {
+    for (const entry of [...this.subscribers]) {
+      if (entry.userId !== userId) {
+        continue;
+      }
+      try {
+        entry.send({ event: "session_revoked", data: { reason } });
+      } catch {
+        // Ignore send errors on closing streams
+      }
+      this.subscribers.delete(entry);
+      try {
+        entry.close?.();
+      } catch {
+        // Ignore close callback errors
+      }
+    }
+  }
+
   clientCount(): number {
     return this.subscribers.size;
   }
 
   private emit(payload: AlarmSseEvent): void {
-    for (const send of this.subscribers) {
+    for (const entry of this.subscribers) {
       try {
-        send(payload);
+        entry.send(payload);
       } catch {
-        this.subscribers.delete(send);
+        this.subscribers.delete(entry);
       }
     }
   }
