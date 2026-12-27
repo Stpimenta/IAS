@@ -30,7 +30,7 @@ export function DisarmReminderModal({
   return (
     <Modal
       open={open}
-      title="Lembrar se continuar desarmado"
+      title="Lembrar"
       onClose={busy ? () => {} : onClose}
       footer={
         <Button variant="neutral" disabled={busy} onClick={onClose}>
@@ -39,7 +39,7 @@ export function DisarmReminderModal({
       }
     >
       <p className={styles.prompt}>
-        Escolha após quanto tempo você deseja ser lembrado caso o alarme permaneça desarmado:
+        Escolha o tempo até você ser lembrado de armar novamente
       </p>
 
       <div className={styles.optionsGrid}>
@@ -55,10 +55,6 @@ export function DisarmReminderModal({
           </Button>
         ))}
       </div>
-
-      <p className={styles.hint}>
-        Após o primeiro aviso, os lembretes escalam (30 min, 3h, 6h e 12h) até o alarme ser armado.
-      </p>
     </Modal>
   );
 }
