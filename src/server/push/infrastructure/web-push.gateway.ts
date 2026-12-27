@@ -1,4 +1,4 @@
-import webpush from "web-push";
+import { sendNotification, setVapidDetails } from "web-push";
 import type { Logger } from "../../shared/logging/logger.js";
 import type {
   PushDeliveryOutcome,
@@ -20,7 +20,7 @@ export class WebPushGateway implements PushGateway {
 
   constructor(private readonly options: WebPushGatewayOptions) {
     if (options.publicKey && options.privateKey) {
-      webpush.setVapidDetails(options.subject, options.publicKey, options.privateKey);
+      setVapidDetails(options.subject, options.publicKey, options.privateKey);
       this.enabled = true;
       this.publicKey = options.publicKey;
     } else {
@@ -46,7 +46,7 @@ export class WebPushGateway implements PushGateway {
     }
 
     try {
-      await webpush.sendNotification(
+      await sendNotification(
         {
           endpoint: subscription.endpoint,
           keys: {

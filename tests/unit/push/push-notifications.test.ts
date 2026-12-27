@@ -1,7 +1,9 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { generateVAPIDKeys } from "web-push";
 import type { AlarmEventDto } from "../../../src/shared/alarm/contracts.js";
 import { SqlitePushSubscriptionRepository } from "../../../src/server/push/infrastructure/sqlite-push-subscription.repository.js";
+import { WebPushGateway } from "../../../src/server/push/infrastructure/web-push.gateway.js";
 import type {
   PushDeliveryOutcome,
   PushNotificationPayload,
@@ -199,5 +201,25 @@ describe("Web Push notifications", () => {
     expect(lines[0]).not.toContain("secret-p256dh");
     expect(lines[0]).not.toContain("secret-vapid-priv");
     expect(lines[0]).toContain("[REDACTED]");
+  });
+
+  it("initializes real WebPushGateway with VAPID keys and handles disabled mode cleanly", () => {
+    const logger = createLogger("test", () => {});
+    const disabledGateway = new WebPushGateway({
+      subject: "mailto:admin@ibpv.local",
+      logger,
+    });
+    expect(disabledGateway.isEnabled()).toBe(false);
+    expect(disabledGateway.getPublicKey()).toBeNull();
+
+    const keys = generateVAPIDKeys();
+    const enabledGateway = new WebPushGateway({
+      publicKey: keys.publicKey,
+      privateKey: keys.privateKey,
+      subject: "mailto:admin@ibpv.local",
+      logger,
+    });
+    expect(enabledGateway.isEnabled()).toBe(true);
+    expect(enabledGateway.getPublicKey()).toBe(keys.publicKey);
   });
 });
