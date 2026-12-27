@@ -13,9 +13,3 @@
 .optionButton {
   width: 100%;
 }
-
-.hint {
-  margin-top: var(--space-4);
-  font-size: var(--font-xs);
-  color: var(--color-text-muted);
-}
