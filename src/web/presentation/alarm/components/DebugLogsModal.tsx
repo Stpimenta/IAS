@@ -1,27 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { DebugDiagnosticsResponse } from "@shared/alarm/contracts";
-import type { PushConfigResponse, PushPreferencesDto } from "@shared/push/contracts";
 import { ErrorModal } from "../../../components/modals/ErrorModal";
 import { Modal } from "../../../components/modals/Modal";
 import { Button } from "../../../components/ui/Button";
-import { ToggleSwitch } from "../../../components/ui/ToggleSwitch";
 import {
   ApiClientError,
   ApiUnauthorizedError,
   fetchDebugDiagnostics,
   probeEspState,
 } from "../api/alarm-client";
-import {
-  checkPushSubscription,
-  detectDeviceLabel,
-  detectPushEnvironment,
-  extractPushSubscriptionKeys,
-  fetchPushConfig,
-  registerPushServiceWorker,
-  subscribePush,
-  updatePushPreferences,
-  urlBase64ToUint8Array,
-} from "../../push/api/push-client";
 import {
   formatAlarmStateLabel,
   formatAuthEventTypeLabel,
@@ -36,19 +23,17 @@ import styles from "./debug-logs-modal.module.css";
 interface DebugLogsModalProps {
   open: boolean;
   sseConnected: boolean;
-  onPushStateChange?: () => void;
   onUnauthorized?: () => void;
   onClose: () => void;
 }
 
-type DebugTab = "connection" | "queue" | "events" | "notifications";
+type DebugTab = "connection" | "queue" | "events";
 
 const MIN_REFRESH_FEEDBACK_MS = 220;
 
 export function DebugLogsModal({
   open,
   sseConnected,
-  onPushStateChange,
   onUnauthorized,
   onClose,
 }: DebugLogsModalProps) {
@@ -57,16 +42,6 @@ export function DebugLogsModal({
   const [loading, setLoading] = useState(false);
   const [refreshRevision, setRefreshRevision] = useState(0);
   const [errorText, setErrorText] = useState<string | null>(null);
-
-  const [pushConfig, setPushConfig] = useState<PushConfigResponse | null>(null);
-  const [pushSubscribed, setPushSubscribed] = useState(false);
-  const [pushPrefs, setPushPrefs] = useState<PushPreferencesDto | null>(null);
-  const [pushEndpoint, setPushEndpoint] = useState<string | null>(null);
-  const [pushLoading, setPushLoading] = useState(false);
-  const [pushBusy, setPushBusy] = useState(false);
-  const [pushRevision, setPushRevision] = useState(0);
-  const [pushEnv, setPushEnv] = useState(() => detectPushEnvironment());
-  const deviceLabel = useMemo(() => detectDeviceLabel(), []);
 
   const loadDiagnostics = useCallback(async () => {
     setLoading(true);
@@ -85,203 +60,13 @@ export function DebugLogsModal({
     }
   }, [onUnauthorized]);
 
-  const loadPushState = useCallback(async () => {
-    const env = detectPushEnvironment();
-    setPushEnv(env);
-    setPushLoading(true);
-    try {
-      const config = await fetchPushConfig();
-      setPushConfig(config);
-
-      if (!env.supported || !env.isSecureContext) {
-        setPushSubscribed(false);
-        setPushPrefs(null);
-        setPushEndpoint(null);
-        return;
-      }
-
-      const existingSw = await navigator.serviceWorker.getRegistration("/");
-      const subscription = existingSw ? await existingSw.pushManager.getSubscription() : null;
-
-      if (!subscription) {
-        setPushSubscribed(false);
-        setPushPrefs(null);
-        setPushEndpoint(null);
-        return;
-      }
-
-      const checked = await checkPushSubscription(subscription.endpoint);
-      setPushSubscribed(checked.subscribed);
-      setPushPrefs(checked.preferences);
-      setPushEndpoint(checked.subscribed ? subscription.endpoint : null);
-    } catch (error) {
-      if (error instanceof ApiUnauthorizedError) {
-        onUnauthorized?.();
-        return;
-      }
-      setErrorText(
-        error instanceof ApiClientError
-          ? error.message
-          : "Erro ao verificar status de notificações."
-      );
-    } finally {
-      setPushLoading(false);
-    }
-  }, [onUnauthorized]);
-
   useEffect(() => {
     if (!open) {
       return;
     }
     setRefreshRevision(0);
-    setPushRevision(0);
     void loadDiagnostics();
-    void loadPushState();
-  }, [open, loadDiagnostics, loadPushState]);
-
-  const handleEnablePush = async () => {
-    const env = detectPushEnvironment();
-    setPushEnv(env);
-
-    if (!env.isSecureContext) {
-      setErrorText("Notificações Web Push exigem conexão HTTPS.");
-      return;
-    }
-
-    if (!env.supported) {
-      setErrorText(
-        env.isIos && !env.isStandalone
-          ? "No iPhone/iPad, adicione o IAS à Tela de Início pelo Safari antes de ativar notificações."
-          : "Este navegador não oferece suporte a notificações Web Push."
-      );
-      return;
-    }
-
-    if (!pushConfig?.enabled || !pushConfig.publicKey) {
-      setErrorText("Notificações Web Push não estão configuradas no servidor.");
-      return;
-    }
-
-    const startedAt = Date.now();
-    setPushBusy(true);
-    setErrorText(null);
-    try {
-      const permission =
-        Notification.permission === "granted"
-          ? "granted"
-          : await Notification.requestPermission();
-      setPushEnv(detectPushEnvironment());
-
-      if (permission !== "granted") {
-        setErrorText(
-          "Permissão de notificação bloqueada. Libere nas configurações do navegador e tente novamente."
-        );
-        return;
-      }
-
-      const registration = await registerPushServiceWorker();
-      let subscription = await registration.pushManager.getSubscription();
-      if (!subscription) {
-        subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(pushConfig.publicKey),
-        });
-      }
-
-      const keysPayload = extractPushSubscriptionKeys(subscription);
-      if (!keysPayload) {
-        setErrorText("Não foi possível ler as chaves da inscrição do navegador.");
-        return;
-      }
-
-      const subscribed = await subscribePush({
-        ...keysPayload,
-        deviceLabel,
-      });
-
-      const elapsed = Date.now() - startedAt;
-      if (elapsed < MIN_REFRESH_FEEDBACK_MS) {
-        await new Promise((resolve) => setTimeout(resolve, MIN_REFRESH_FEEDBACK_MS - elapsed));
-      }
-
-      setPushSubscribed(true);
-      setPushPrefs(subscribed.preferences);
-      setPushEndpoint(keysPayload.endpoint);
-      setPushRevision((prev) => prev + 1);
-      onPushStateChange?.();
-    } catch (error) {
-      if (error instanceof ApiUnauthorizedError) {
-        onUnauthorized?.();
-        return;
-      }
-      setErrorText(
-        error instanceof ApiClientError
-          ? error.message
-          : "Não foi possível ativar as notificações neste dispositivo."
-      );
-    } finally {
-      setPushBusy(false);
-    }
-  };
-
-  const handleTogglePreference = async (
-    key: keyof PushPreferencesDto,
-    nextValue: boolean
-  ) => {
-    if (!pushPrefs || !pushEndpoint) {
-      return;
-    }
-
-    const nextPrefs: PushPreferencesDto = {
-      ...pushPrefs,
-      [key]: nextValue,
-    };
-
-    const startedAt = Date.now();
-    setPushBusy(true);
-    setErrorText(null);
-
-    try {
-      const updated = await updatePushPreferences({
-        endpoint: pushEndpoint,
-        ...nextPrefs,
-      });
-
-      if (!updated.subscribed) {
-        const existingSw =
-          "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration("/") : null;
-        const subscription = existingSw ? await existingSw.pushManager.getSubscription() : null;
-        if (subscription) {
-          await subscription.unsubscribe();
-        }
-      }
-
-      const elapsed = Date.now() - startedAt;
-      if (elapsed < MIN_REFRESH_FEEDBACK_MS) {
-        await new Promise((resolve) => setTimeout(resolve, MIN_REFRESH_FEEDBACK_MS - elapsed));
-      }
-
-      setPushSubscribed(updated.subscribed);
-      setPushPrefs(updated.preferences);
-      if (!updated.subscribed) {
-        setPushEndpoint(null);
-      }
-      setPushRevision((prev) => prev + 1);
-      onPushStateChange?.();
-    } catch (error) {
-      if (error instanceof ApiUnauthorizedError) {
-        onUnauthorized?.();
-        return;
-      }
-      setErrorText(
-        error instanceof ApiClientError
-          ? error.message
-          : "Não foi possível atualizar esta preferência."
-      );
-    } finally {
-      setPushBusy(false);
-    }
-  };
+  }, [open, loadDiagnostics]);
 
   const handleRefreshAndProbe = async () => {
     const startedAt = Date.now();
@@ -345,29 +130,6 @@ export function DebugLogsModal({
       : "Livre";
 
   const valueRevealClass = refreshRevision > 0 && !loading ? styles.detailValueUpdated : "";
-  const pushRevealClass = pushRevision > 0 && !pushBusy ? styles.detailValueUpdated : "";
-
-  const pushStatusInfo = (() => {
-    if (!pushEnv.isSecureContext) {
-      return { label: "Requer HTTPS", toneClass: styles.failText, canEnable: false };
-    }
-    if (pushEnv.isIos && !pushEnv.isStandalone) {
-      return { label: "Instale na Tela de Início", toneClass: styles.failText, canEnable: false };
-    }
-    if (!pushEnv.supported) {
-      return { label: "Não suportado neste navegador", toneClass: styles.failText, canEnable: false };
-    }
-    if (pushEnv.permission === "denied") {
-      return { label: "Bloqueado no navegador", toneClass: styles.failText, canEnable: false };
-    }
-    if (pushConfig && !pushConfig.enabled) {
-      return { label: "Indisponível no servidor", toneClass: styles.failText, canEnable: false };
-    }
-    if (pushSubscribed) {
-      return { label: "Ativado", toneClass: styles.okText, canEnable: true };
-    }
-    return { label: "Desativado", toneClass: "", canEnable: Boolean(pushConfig?.enabled) };
-  })();
 
   return (
     <>
@@ -415,17 +177,6 @@ export function DebugLogsModal({
             onClick={() => setTab("events")}
           >
             Eventos ({mergedEvents.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "notifications"}
-            className={[styles.tab, tab === "notifications" ? styles.tabActive : ""]
-              .filter(Boolean)
-              .join(" ")}
-            onClick={() => setTab("notifications")}
-          >
-            Notificações
           </button>
         </div>
 
@@ -556,109 +307,6 @@ export function DebugLogsModal({
               ))}
             </ul>
           )
-        ) : null}
-
-        {tab === "notifications" ? (
-          <div>
-            <dl
-              className={[
-                styles.detailsList,
-                pushLoading || pushBusy ? styles.detailsRefreshing : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            >
-              <div className={styles.detailItem}>
-                <dt className={styles.detailLabel}>Este dispositivo</dt>
-                <dd
-                  key={`push-status-${pushRevision}`}
-                  className={[styles.detailValue, pushStatusInfo.toneClass, pushRevealClass]
-                    .filter(Boolean)
-                    .join(" ")}
-                >
-                  {pushStatusInfo.label}
-                </dd>
-              </div>
-              <div className={styles.detailItem}>
-                <dt className={styles.detailLabel}>Aparelho</dt>
-                <dd
-                  key={`push-device-${pushRevision}`}
-                  className={[styles.detailValue, pushRevealClass].filter(Boolean).join(" ")}
-                >
-                  {deviceLabel}
-                </dd>
-              </div>
-            </dl>
-
-            {pushSubscribed && pushPrefs ? (
-              <div className={styles.toggleList}>
-                <div className={styles.toggleRow}>
-                  <div className={styles.toggleInfo}>
-                    <span className={styles.toggleTitle}>Desarme</span>
-                    <span className={styles.toggleDesc}>
-                      Lembrete ao desarmar; desligar desativa as notificações
-                    </span>
-                  </div>
-                  <ToggleSwitch
-                    checked={pushPrefs.notifyDisarm}
-                    disabled={pushLoading || pushBusy}
-                    label="Notificações de desarme"
-                    onChange={(next) => void handleTogglePreference("notifyDisarm", next)}
-                  />
-                </div>
-
-                <div className={styles.toggleRow}>
-                  <div className={styles.toggleInfo}>
-                    <span className={styles.toggleTitle}>Eventos</span>
-                    <span className={styles.toggleDesc}>
-                      Avisar quando alguém ligar ou desligar o alarme
-                    </span>
-                  </div>
-                  <ToggleSwitch
-                    checked={pushPrefs.notifyEvents}
-                    disabled={pushLoading || pushBusy}
-                    label="Notificações de eventos"
-                    onChange={(next) => void handleTogglePreference("notifyEvents", next)}
-                  />
-                </div>
-
-                <div className={styles.toggleRow}>
-                  <div className={styles.toggleInfo}>
-                    <span className={styles.toggleTitle}>Todos</span>
-                    <span className={styles.toggleDesc}>
-                      Todos os eventos, lembretes de terceiros e chave física após 12h
-                    </span>
-                  </div>
-                  <ToggleSwitch
-                    checked={pushPrefs.notifyAll}
-                    disabled={pushLoading || pushBusy}
-                    label="Todas as notificações"
-                    onChange={(next) => void handleTogglePreference("notifyAll", next)}
-                  />
-                </div>
-              </div>
-            ) : null}
-
-            {pushEnv.isIos && !pushEnv.isStandalone ? (
-              <p className={styles.hintText}>
-                No iPhone ou iPad, toque em Compartilhar e escolha Adicionar à Tela de Início no
-                Safari para habilitar notificações.
-              </p>
-            ) : null}
-
-            {!pushSubscribed ? (
-              <div className={styles.actionsRow}>
-                <Button
-                  variant="primary"
-                  busy={pushBusy}
-                  disabled={pushLoading || !pushStatusInfo.canEnable}
-                  onClick={() => void handleEnablePush()}
-                >
-                  Ativar notificação
-                </Button>
-              </div>
-            ) : null}
-          </div>
         ) : null}
       </Modal>
       <ErrorModal

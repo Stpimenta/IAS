@@ -15,7 +15,7 @@ function formatActorName(origin: AlarmOrigin, userNameSnapshot: string | null): 
     case "web":
       return userNameSnapshot ?? "Usuário";
     case "physical":
-      return "Chave física";
+      return "Fonte externa";
     case "auto_arm":
       return "Auto-Arm";
     case "schedule":

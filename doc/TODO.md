@@ -84,8 +84,8 @@ Objetivo: adicionar automações de horário/rearme e canais completos de acompa
 - [x] Migração SQL (`migrations/0003_web_push.sql` e `0004_push_preferences_and_reminders.sql`) e módulo `src/server/push/` (`web-push` + VAPID):
   - [x] Cadastro/checagem/remoção de inscrição por dispositivo (`push_subscriptions`), 3 toggles de preferência (**Desarme**, **Eventos**, **Todos**) e teste de envio (`/api/push/test`).
   - [x] Disparo em mudanças de estado (`Alarme Ligado` / `Alarme Desligado`) para assinantes de **Eventos**/**Todos** e limpeza automática de inscrições expiradas (`404`/`410`).
-  - [x] Lembrete escalonado ao desarmar (`5m`, `30m`, `1h`, `2h`, `3h`, `5h`, `12h`, `1d` → escalonando `30m → 3h → 6h → 12h` teto), aviso de chave física após 12h para assinantes **Todos** e cancelamento automático ao rearmar.
-  - [x] PWA (`manifest.webmanifest`, ícones PNG, badge monocromático `badge-72.png`, `sw.js`) + aba **Notificações** dentro de **Logs e Diagnóstico**.
+  - [x] Lembrete escalonado ao desarmar (`5m`, `30m`, `1h`, `2h`, `3h`, `5h`, `12h`, `1d` → escalonando `30m → 3h → 6h → 12h` teto), aviso de fonte externa após 12h para assinantes **Todos** e cancelamento automático ao rearmar.
+  - [x] PWA (`manifest.webmanifest`, ícones PNG, badge monocromático `badge-72.png`, `sw.js`) + tela própria **Notificações** no menu da conta.
 - [ ] (Opcional futuro) Módulo `telegram/` (adaptador HTTP nativo + long polling em `getUpdates`, sem webhook público):
   - [ ] Notificações: armado/desarmado (usuário + origem), desligado fora do horário, ESP offline/online, queda/reconexão MQTT, auto-arm (agendado/cancelado/executado) e agendamento executado.
   - [ ] Comandos interativos restritos exclusivamente ao `TELEGRAM_CHAT_ID` do `.env`:

@@ -7,7 +7,9 @@ import type { PushSubscriptionRepository } from "../repositories/push-subscripti
 
 export interface DeliverPushBatchInput {
   subscriptions: PushSubscriptionRecord[];
-  payload: PushNotificationPayload;
+  payload:
+    | PushNotificationPayload
+    | ((subscription: PushSubscriptionRecord) => PushNotificationPayload);
   pushGateway: PushGateway;
   repository: PushSubscriptionRepository;
   nowIso: string;
@@ -30,8 +32,13 @@ export async function deliverPushBatch(
     return { sent: 0, failed: 0, removed: 0 };
   }
 
+  const resolvePayload =
+    typeof input.payload === "function" ? input.payload : () => input.payload as PushNotificationPayload;
+
   const outcomes = await Promise.allSettled(
-    input.subscriptions.map((subscription) => input.pushGateway.send(subscription, input.payload))
+    input.subscriptions.map((subscription) =>
+      input.pushGateway.send(subscription, resolvePayload(subscription))
+    )
   );
 
   let sent = 0;
