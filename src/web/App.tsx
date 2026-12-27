@@ -8,9 +8,16 @@ import { Spinner } from "./components/ui/Spinner";
 import { AlarmHeroControl } from "./presentation/alarm/components/AlarmHeroControl";
 import { AlarmHistoryModal } from "./presentation/alarm/components/AlarmHistoryModal";
 import { DebugLogsModal } from "./presentation/alarm/components/DebugLogsModal";
+import { ApiClientError, ApiUnauthorizedError } from "./presentation/alarm/api/alarm-client";
 import { useAlarmLive } from "./presentation/alarm/hooks/use-alarm-live";
 import { fetchSession, logoutSession } from "./presentation/auth/api/auth-client";
 import { LoginPage } from "./presentation/auth/components/LoginPage";
+import {
+  fetchPushConfig,
+  scheduleDisarmReminder,
+  type DisarmReminderDelayMinutes,
+} from "./presentation/push/api/push-client";
+import { DisarmReminderModal } from "./presentation/push/components/DisarmReminderModal";
 
 interface AlarmDashboardProps {
   user: AuthUserDto;
@@ -21,6 +28,33 @@ interface AlarmDashboardProps {
 function AlarmDashboard({ user, onLogout, onUnauthorized }: AlarmDashboardProps) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
+  const [pushActive, setPushActive] = useState(false);
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const [reminderBusy, setReminderBusy] = useState(false);
+  const [reminderError, setReminderError] = useState<string | null>(null);
+
+  const refreshPushAvailability = useCallback(() => {
+    void fetchPushConfig()
+      .then((cfg) => {
+        setPushActive(cfg.enabled && cfg.hasUserSubscription);
+      })
+      .catch((error) => {
+        if (error instanceof ApiUnauthorizedError) {
+          onUnauthorized();
+        }
+      });
+  }, [onUnauthorized]);
+
+  useEffect(() => {
+    refreshPushAvailability();
+  }, [refreshPushAvailability]);
+
+  const handleUserDisarmed = useCallback(() => {
+    if (pushActive) {
+      setReminderOpen(true);
+    }
+  }, [pushActive]);
+
   const {
     status,
     history,
@@ -34,12 +68,48 @@ function AlarmDashboard({ user, onLogout, onUnauthorized }: AlarmDashboardProps)
     refreshHistory,
     loadMoreHistory,
     toggleAlarm,
-  } = useAlarmLive({ onUnauthorized });
+  } = useAlarmLive({ onUnauthorized, onUserDisarmed: handleUserDisarmed });
+
+  const handleSelectReminderDelay = async (delayMinutes: DisarmReminderDelayMinutes) => {
+    setReminderBusy(true);
+    try {
+      await scheduleDisarmReminder(delayMinutes);
+      setReminderOpen(false);
+    } catch (error) {
+      if (error instanceof ApiUnauthorizedError) {
+        onUnauthorized();
+        return;
+      }
+      setReminderOpen(false);
+      setReminderError(
+        error instanceof ApiClientError
+          ? error.message
+          : "Não foi possível agendar o lembrete."
+      );
+    } finally {
+      setReminderBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (status?.state === "armed" && reminderOpen) {
+      setReminderOpen(false);
+    }
+  }, [status?.state, reminderOpen]);
 
   const modalError =
-    feedback && (feedback.tone === "error" || feedback.tone === "warning")
+    reminderError ??
+    (feedback && (feedback.tone === "error" || feedback.tone === "warning")
       ? feedback.text
-      : null;
+      : null);
+
+  const handleCloseErrorModal = () => {
+    if (reminderError) {
+      setReminderError(null);
+      return;
+    }
+    clearFeedback();
+  };
 
   return (
     <div className={[styles.shell, styles.shellEnter].join(" ")}>
@@ -81,11 +151,21 @@ function AlarmDashboard({ user, onLogout, onUnauthorized }: AlarmDashboardProps)
       <DebugLogsModal
         open={logsOpen}
         sseConnected={sseConnected}
+        onPushStateChange={refreshPushAvailability}
         onUnauthorized={onUnauthorized}
         onClose={() => setLogsOpen(false)}
       />
 
-      <ErrorModal message={modalError} onClose={clearFeedback} />
+      <DisarmReminderModal
+        open={reminderOpen}
+        busy={reminderBusy}
+        onSelectDelay={(minutes) => {
+          void handleSelectReminderDelay(minutes);
+        }}
+        onClose={() => setReminderOpen(false)}
+      />
+
+      <ErrorModal message={modalError} onClose={handleCloseErrorModal} />
     </div>
   );
 }

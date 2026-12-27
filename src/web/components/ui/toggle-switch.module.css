@@ -1,0 +1,34 @@
+.track {
+  position: relative;
+  width: var(--toggle-width);
+  height: var(--toggle-height);
+  padding: var(--toggle-padding);
+  border-radius: var(--radius-pill);
+  border: var(--border-width) solid var(--color-border-strong);
+  background: var(--color-surface-muted);
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.trackChecked {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.track:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+.thumb {
+  width: var(--toggle-thumb-size);
+  height: var(--toggle-thumb-size);
+  border-radius: var(--radius-pill);
+  background: var(--color-on-primary);
+  transition: transform var(--duration-normal) var(--ease-out-fluid);
+  transform: translateX(0);
+}
+
+.thumbChecked {
+  transform: translateX(calc(var(--toggle-width) - var(--toggle-thumb-size) - var(--toggle-padding) * 2 - var(--border-width) * 2));
+}

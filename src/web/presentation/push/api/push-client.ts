@@ -1,14 +1,20 @@
 import {
+  DISARM_REMINDER_DELAYS_MINUTES,
+  disarmReminderResponseSchema,
   pushCheckResponseSchema,
   pushConfigResponseSchema,
   pushSubscribeResponseSchema,
   pushTestResponseSchema,
   pushUnsubscribeResponseSchema,
+  pushUpdatePreferencesResponseSchema,
+  type DisarmReminderResponse,
   type PushCheckResponse,
   type PushConfigResponse,
+  type PushPreferencesDto,
   type PushSubscribeResponse,
   type PushTestResponse,
   type PushUnsubscribeResponse,
+  type PushUpdatePreferencesResponse,
 } from "@shared/push/contracts";
 import { parseJsonResponse } from "../../alarm/api/alarm-client";
 
@@ -156,6 +162,36 @@ export async function unsubscribePush(endpoint: string): Promise<PushUnsubscribe
     body: JSON.stringify({ endpoint }),
   });
   return parseJsonResponse(response, pushUnsubscribeResponseSchema);
+}
+
+export async function updatePushPreferences(
+  input: PushPreferencesDto & { endpoint: string }
+): Promise<PushUpdatePreferencesResponse> {
+  const response = await fetch("/api/push/subscriptions/preferences", {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(input),
+  });
+  return parseJsonResponse(response, pushUpdatePreferencesResponseSchema);
+}
+
+export type DisarmReminderDelayMinutes = (typeof DISARM_REMINDER_DELAYS_MINUTES)[number];
+
+export async function scheduleDisarmReminder(
+  delayMinutes: DisarmReminderDelayMinutes
+): Promise<DisarmReminderResponse> {
+  const response = await fetch("/api/push/disarm-reminder", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ delayMinutes }),
+  });
+  return parseJsonResponse(response, disarmReminderResponseSchema);
 }
 
 export async function sendTestPush(endpoint?: string): Promise<PushTestResponse> {

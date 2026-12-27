@@ -34,6 +34,11 @@ export class SubscribePushUseCase {
       id: record.id,
       deviceLabel: record.deviceLabel,
       createdAt: record.createdAt,
+      preferences: {
+        notifyDisarm: record.notifyDisarm,
+        notifyEvents: record.notifyEvents,
+        notifyAll: record.notifyAll,
+      },
     };
   }
 }

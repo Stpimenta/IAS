@@ -12,6 +12,13 @@ export class CheckPushSubscriptionUseCase {
     return {
       subscribed: existing !== null,
       id: existing ? existing.id : null,
+      preferences: existing
+        ? {
+            notifyDisarm: existing.notifyDisarm,
+            notifyEvents: existing.notifyEvents,
+            notifyAll: existing.notifyAll,
+          }
+        : null,
     };
   }
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DISARM_REMINDER_DELAYS_MINUTES } from "../../../shared/push/contracts.js";
 import { BusinessError } from "../../shared/errors/business-error.js";
 import { parseInput } from "../../shared/validation/input.js";
 
@@ -39,6 +40,23 @@ const unsubscribePushSchema = z.object({
   endpoint: endpointSchema,
 });
 
+const updatePreferencesSchema = z.object({
+  endpoint: endpointSchema,
+  notifyDisarm: z.boolean(),
+  notifyEvents: z.boolean(),
+  notifyAll: z.boolean(),
+});
+
+const scheduleDisarmReminderSchema = z.object({
+  delayMinutes: z
+    .number()
+    .int()
+    .refine(
+      (value) => (DISARM_REMINDER_DELAYS_MINUTES as readonly number[]).includes(value),
+      { message: "Unsupported delay interval" }
+    ),
+});
+
 const testPushSchema = z
   .object({
     endpoint: endpointSchema.optional(),
@@ -48,6 +66,8 @@ const testPushSchema = z
 export type SubscribePushInput = z.output<typeof subscribePushSchema>;
 export type CheckPushInput = z.output<typeof checkPushSchema>;
 export type UnsubscribePushInput = z.output<typeof unsubscribePushSchema>;
+export type UpdatePushPreferencesInput = z.output<typeof updatePreferencesSchema>;
+export type ScheduleDisarmReminderInputDto = z.output<typeof scheduleDisarmReminderSchema>;
 export type TestPushInput = z.output<typeof testPushSchema>;
 
 export function parseSubscribePushInput(raw: unknown): SubscribePushInput {
@@ -63,6 +83,16 @@ export function parseCheckPushInput(raw: unknown): CheckPushInput {
 export function parseUnsubscribePushInput(raw: unknown): UnsubscribePushInput {
   const value = typeof raw === "string" ? decodeJsonObjectText(raw) : raw;
   return parseInput(unsubscribePushSchema, value);
+}
+
+export function parseUpdatePreferencesInput(raw: unknown): UpdatePushPreferencesInput {
+  const value = typeof raw === "string" ? decodeJsonObjectText(raw) : raw;
+  return parseInput(updatePreferencesSchema, value);
+}
+
+export function parseScheduleDisarmReminderInput(raw: unknown): ScheduleDisarmReminderInputDto {
+  const value = typeof raw === "string" ? decodeJsonObjectText(raw) : raw;
+  return parseInput(scheduleDisarmReminderSchema, value);
 }
 
 export function parseTestPushInput(raw: unknown): TestPushInput {

@@ -90,6 +90,10 @@
   --switch-height: 3rem;
   --switch-thumb-size: 2.25rem;
   --switch-padding: 0.375rem;
+  --toggle-width: 2.75rem;
+  --toggle-height: 1.625rem;
+  --toggle-thumb-size: 1.125rem;
+  --toggle-padding: 0.25rem;
   --spinner-size-sm: 1.125rem;
   --spinner-size-lg: 2.5rem;
   --spinner-size-emblem: 3.5rem;
