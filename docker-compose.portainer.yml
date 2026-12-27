@@ -34,6 +34,10 @@ services:
       SESSION_INACTIVITY_HOURS: 12
       # Use "false" se acessar o painel via HTTP na rede local; use "true" atrás de HTTPS
       COOKIE_SECURE: "false"
+      # Web Push (PWA / VAPID) - exige HTTPS no domínio público
+      # VAPID_PUBLIC_KEY: COLE_SUA_CHAVE_PUBLICA_VAPID
+      # VAPID_PRIVATE_KEY: COLE_SUA_CHAVE_PRIVADA_VAPID
+      # VAPID_SUBJECT: mailto:admin@ibpv.local
     volumes:
       - ias_data:/data
 

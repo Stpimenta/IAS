@@ -37,6 +37,15 @@ const rawEnvSchema = z.object({
   SESSION_SECRET: z.string().trim().min(16).default(DEV_SESSION_SECRET),
   SESSION_INACTIVITY_HOURS: z.coerce.number().int().min(1).max(168).default(12),
   COOKIE_SECURE: z.enum(["true", "false"]).optional(),
+  VAPID_PUBLIC_KEY: z.string().trim().min(1).optional(),
+  VAPID_PRIVATE_KEY: z.string().trim().min(1).optional(),
+  VAPID_SUBJECT: z
+    .string()
+    .trim()
+    .refine((value) => value.startsWith("mailto:") || value.startsWith("https://"), {
+      message: "VAPID_SUBJECT must start with mailto: or https://",
+    })
+    .default("mailto:admin@ibpv.local"),
 });
 
 const envSchema = rawEnvSchema
@@ -51,6 +60,16 @@ const envSchema = rawEnvSchema
         : parsed.NODE_ENV === "production",
   }))
   .superRefine((config, ctx) => {
+    const hasPublicVapid = Boolean(config.VAPID_PUBLIC_KEY);
+    const hasPrivateVapid = Boolean(config.VAPID_PRIVATE_KEY);
+    if (hasPublicVapid !== hasPrivateVapid) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [hasPublicVapid ? "VAPID_PRIVATE_KEY" : "VAPID_PUBLIC_KEY"],
+        message: "VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY must be configured together",
+      });
+    }
+
     if (config.NODE_ENV !== "production") {
       return;
     }

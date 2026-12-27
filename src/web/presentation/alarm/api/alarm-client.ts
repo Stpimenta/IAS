@@ -32,7 +32,7 @@ export class ApiUnauthorizedError extends ApiClientError {
   }
 }
 
-async function parseJsonResponse<T>(
+export async function parseJsonResponse<T>(
   response: Response,
   parser: { parse: (data: unknown) => T }
 ): Promise<T> {

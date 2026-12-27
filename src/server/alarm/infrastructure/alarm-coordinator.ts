@@ -39,6 +39,7 @@ export interface AlarmCoordinatorOptions {
   commandCooldownMs: number;
   espPollIntervalMs: number;
   espOfflineThresholdMs: number;
+  onAlarmStateChanged?: (event: AlarmEventDto) => void;
   now?: () => number;
 }
 
@@ -361,7 +362,9 @@ export class AlarmCoordinator implements AlarmController {
         createdAt: nowIso,
       });
 
-      this.options.broadcaster.broadcastHistoryEvent(toAlarmEventDto(eventRecord));
+      const eventDto = toAlarmEventDto(eventRecord);
+      this.options.broadcaster.broadcastHistoryEvent(eventDto);
+      this.options.onAlarmStateChanged?.(eventDto);
 
       if (intent && this.pendingAwaiter) {
         this.resolvePendingAwaiter("confirmed");
