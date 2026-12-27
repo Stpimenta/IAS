@@ -138,6 +138,8 @@ export function translateErrorCode(code: string): string {
       return "Aguardando leitura inicial do estado real do alarme antes de enviar comando.";
     case "COMMAND_TIMEOUT":
       return "O ESP-01 não confirmou a mudança dentro do tempo esperado.";
+    case "PUSH_NOT_CONFIGURED":
+      return "Notificações Web Push não estão configuradas no servidor (chaves VAPID ausentes).";
     case "INVALID_INPUT":
       return "Os dados enviados são inválidos.";
     case "SERVICE_UNAVAILABLE":

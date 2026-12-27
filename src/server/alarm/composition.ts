@@ -1,4 +1,5 @@
 import type { MiddlewareHandler } from "hono";
+import type { AlarmEventDto } from "../../shared/alarm/contracts.js";
 import type { AuthEventRepository } from "../auth/repositories/auth-event.repository.js";
 import type { AuthEnv } from "../auth/session.middleware.js";
 import type { AppConfig } from "../shared/config.js";
@@ -25,6 +26,7 @@ export interface CreateAlarmModuleDependencies {
   requireSession: MiddlewareHandler<AuthEnv>;
   authEventRepository: AuthEventRepository;
   mqttGateway?: MqttGateway;
+  onAlarmStateChanged?: (event: AlarmEventDto) => void;
   now?: () => number;
 }
 
@@ -55,6 +57,7 @@ export function createAlarmModule(deps: CreateAlarmModuleDependencies) {
     commandCooldownMs: deps.config.COMMAND_COOLDOWN_MS,
     espPollIntervalMs: deps.config.ESP_POLL_INTERVAL_MS,
     espOfflineThresholdMs: deps.config.ESP_OFFLINE_THRESHOLD_MS,
+    onAlarmStateChanged: deps.onAlarmStateChanged,
     now: deps.now,
   });
 

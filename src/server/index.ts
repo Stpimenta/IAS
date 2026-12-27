@@ -9,6 +9,8 @@ import { createAlarmModule } from "./alarm/composition.js";
 import type { MqttGateway } from "./alarm/repositories/mqtt-gateway.js";
 import { createAuthModule } from "./auth/composition.js";
 import type { IbpvAuthClient } from "./auth/repositories/ibpv-auth.client.js";
+import { createPushModule } from "./push/composition.js";
+import type { PushGateway } from "./push/repositories/push-gateway.js";
 import { loadConfig, type AppConfig } from "./shared/config.js";
 import { openDatabase, runMigrations, type SqliteDatabase } from "./shared/db.js";
 import { createLogger, type Logger } from "./shared/logging/logger.js";
@@ -19,6 +21,7 @@ export interface CreateServerAppOptions {
   logger: Logger;
   mqttGateway?: MqttGateway;
   ibpvAuthClient?: IbpvAuthClient;
+  pushGateway?: PushGateway;
   webDistDir?: string;
   now?: () => number;
 }
@@ -34,6 +37,15 @@ export function createServerApp(options: CreateServerAppOptions) {
     now: options.now,
   });
 
+  const pushModule = createPushModule({
+    db: options.db,
+    config: options.config,
+    logger: options.logger,
+    requireSession: authModule.requireSession,
+    pushGateway: options.pushGateway,
+    now: options.now,
+  });
+
   const alarmModule = createAlarmModule({
     db: options.db,
     config: options.config,
@@ -41,10 +53,14 @@ export function createServerApp(options: CreateServerAppOptions) {
     requireSession: authModule.requireSession,
     authEventRepository: authModule.authEventRepository,
     mqttGateway: options.mqttGateway,
+    onAlarmStateChanged: (event) => {
+      void pushModule.notifyAlarmStateChange(event);
+    },
     now: options.now,
   });
 
   app.route("/api/auth", authModule.routes);
+  app.route("/api/push", pushModule.routes);
   app.route("/api", alarmModule.routes);
 
   if (options.webDistDir && fs.existsSync(options.webDistDir)) {
@@ -82,6 +98,7 @@ export function createServerApp(options: CreateServerAppOptions) {
     app,
     authModule,
     alarmModule,
+    pushModule,
   };
 }
 

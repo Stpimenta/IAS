@@ -80,8 +80,12 @@ Objetivo: adicionar automações de horário/rearme e canais completos de acompa
   - [ ] Use cases e rotas para gerenciar janelas permitidas, agendamentos ativos e auto-arm.
 - [ ] UI: controles rápidos de **Auto-Arm** no painel principal (contagem regressiva + cancelar) e página de **Agendamentos** (abas: Janelas Permitidas / Automação Ativa).
 
-### 3.2 Telegram
-- [ ] Implementar módulo `telegram/` (adaptador HTTP nativo + long polling em `getUpdates`, sem webhook público):
+### 3.2 Notificações Web Push (PWA + VAPID) e Telegram
+- [x] Migração SQL (`migrations/0003_web_push.sql`) e módulo `src/server/push/` (`web-push` + VAPID):
+  - [x] Cadastro/checagem/remoção de inscrição por dispositivo (`push_subscriptions`) + teste de envio (`/api/push/test`).
+  - [x] Disparo automático em mudanças de estado (`Alarme Ligado` / `Alarme Desligado` com usuário ou `Chave física`) e limpeza automática de inscrições expiradas (`404`/`410`).
+  - [x] PWA (`manifest.webmanifest`, ícones PNG, `sw.js`) + aba **Notificações** dentro de **Logs e Diagnóstico** com botão **Ativar notificação**.
+- [ ] (Opcional futuro) Módulo `telegram/` (adaptador HTTP nativo + long polling em `getUpdates`, sem webhook público):
   - [ ] Notificações: armado/desarmado (usuário + origem), desligado fora do horário, ESP offline/online, queda/reconexão MQTT, auto-arm (agendado/cancelado/executado) e agendamento executado.
   - [ ] Comandos interativos restritos exclusivamente ao `TELEGRAM_CHAT_ID` do `.env`:
     - [ ] `/status`

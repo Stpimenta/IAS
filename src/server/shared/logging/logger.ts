@@ -21,7 +21,7 @@ export interface Logger {
 const MAX_CAUSE_DEPTH = 5;
 
 const SENSITIVE_KEY_PATTERN =
-  /(password|senha|token|jwt|authorization|cookie|secret|apikey|api_key|key|payload|body|sql|params|raw)/i;
+  /(password|senha|token|jwt|authorization|cookie|secret|apikey|api_key|key|p256dh|vapid|payload|body|sql|params|raw)/i;
 
 const URL_PATTERN = /\b(https?|mqtts?|wss?):\/\/[^\s"'`]+/gi;
 

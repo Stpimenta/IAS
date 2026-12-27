@@ -3,6 +3,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { MqttGateway, MqttIncomingMessage } from "../../src/server/alarm/repositories/mqtt-gateway.js";
 import type { IbpvAuthResult } from "../../src/server/auth/models/auth.model.js";
 import type { IbpvAuthClient } from "../../src/server/auth/repositories/ibpv-auth.client.js";
+import type {
+  PushDeliveryOutcome,
+  PushNotificationPayload,
+  PushSubscriptionRecord,
+} from "../../src/server/push/models/push.model.js";
+import type { PushGateway } from "../../src/server/push/repositories/push-gateway.js";
 import { createServerApp } from "../../src/server/index.js";
 import { loadConfig } from "../../src/server/shared/config.js";
 import { openDatabase, runMigrations, type SqliteDatabase } from "../../src/server/shared/db.js";
@@ -55,6 +61,27 @@ class IntegrationFakeIbpvClient implements IbpvAuthClient {
 
   async authenticate(): Promise<IbpvAuthResult> {
     return this.nextResult;
+  }
+}
+
+class IntegrationFakePushGateway implements PushGateway {
+  publicKey = "test-vapid-public-key";
+  sent: Array<{ endpoint: string; payload: PushNotificationPayload }> = [];
+
+  isEnabled(): boolean {
+    return true;
+  }
+
+  getPublicKey(): string | null {
+    return this.publicKey;
+  }
+
+  async send(
+    subscription: PushSubscriptionRecord,
+    payload: PushNotificationPayload
+  ): Promise<PushDeliveryOutcome> {
+    this.sent.push({ endpoint: subscription.endpoint, payload });
+    return "sent";
   }
 }
 
@@ -353,5 +380,124 @@ describe("HTTP + SQLite + SSE integration (with ibpvApi auth)", () => {
     const allIds = [...page1.items, ...page2.items, ...page3.items].map((item) => item.id);
     expect(new Set(allIds).size).toBe(5);
     expect(allIds).toEqual([...allIds].sort((a, b) => b - a));
+  });
+
+  it("protects /api/push/* with 401, stores device subscription, and dispatches push when alarm state changes", async () => {
+    const db: SqliteDatabase = openDatabase(":memory:");
+    runMigrations(db, path.resolve("migrations"));
+
+    const config = loadConfig({
+      NODE_ENV: "test",
+      COMMAND_COOLDOWN_MS: "0",
+      COMMAND_TIMEOUT_MS: "2000",
+    });
+    const logger = createLogger("test", () => {});
+    const mqtt = new IntegrationFakeMqttGateway();
+    const ibpv = new IntegrationFakeIbpvClient();
+    const pushGateway = new IntegrationFakePushGateway();
+
+    const { app, alarmModule } = createServerApp({
+      config,
+      db,
+      logger,
+      mqttGateway: mqtt,
+      ibpvAuthClient: ibpv,
+      pushGateway,
+    });
+    alarmModule.start();
+
+    cleanups.push(async () => {
+      await alarmModule.stop();
+      db.close();
+    });
+
+    expect((await app.request("/api/push/config")).status).toBe(401);
+    expect((await app.request("/api/push/test", { method: "POST" })).status).toBe(401);
+
+    const loginRes = await app.request("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "sergio@ibpv.org", password: "valid-password" }),
+    });
+    const cookieHeader = extractSessionCookie(loginRes.headers.get("set-cookie"));
+
+    const configRes = await app.request("/api/push/config", {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(configRes.status).toBe(200);
+    expect(await configRes.json()).toEqual({
+      enabled: true,
+      publicKey: "test-vapid-public-key",
+    });
+
+    const endpoint = "https://fcm.googleapis.com/fcm/send/device-123";
+    const subRes = await app.request("/api/push/subscriptions", {
+      method: "POST",
+      headers: {
+        Cookie: cookieHeader,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        endpoint,
+        keys: {
+          p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8p8REfXRs",
+          auth: "tBHItJI5svbpC7-H2zQ",
+        },
+        deviceLabel: "Chrome · Android",
+      }),
+    });
+    expect(subRes.status).toBe(201);
+
+    const checkRes = await app.request("/api/push/subscriptions/check", {
+      method: "POST",
+      headers: {
+        Cookie: cookieHeader,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ endpoint }),
+    });
+    expect(checkRes.status).toBe(200);
+    expect(await checkRes.json()).toMatchObject({ subscribed: true });
+
+    const testRes = await app.request("/api/push/test", {
+      method: "POST",
+      headers: {
+        Cookie: cookieHeader,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ endpoint }),
+    });
+    expect(testRes.status).toBe(200);
+    expect(await testRes.json()).toEqual({ sent: 1, failed: 0, removed: 0 });
+    expect(pushGateway.sent).toHaveLength(1);
+    expect(pushGateway.sent[0]?.payload.title).toContain("Teste");
+
+    // Arm alarm and confirm automatic push delivery with authenticated user name
+    mqtt.emit("FALSE");
+    const armRes = await app.request("/api/alarm/arm", {
+      method: "POST",
+      headers: { Cookie: cookieHeader },
+    });
+    expect(armRes.status).toBe(202);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    mqtt.emit("ALARM_ON");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(pushGateway.sent).toHaveLength(2);
+    expect(pushGateway.sent[1]?.payload).toMatchObject({
+      title: "Alarme Ligado",
+      body: "Sergio Pimenta ativou o alarme",
+    });
+
+    const unsubRes = await app.request("/api/push/unsubscribe", {
+      method: "POST",
+      headers: {
+        Cookie: cookieHeader,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ endpoint }),
+    });
+    expect(unsubRes.status).toBe(200);
+    expect(await unsubRes.json()).toEqual({ ok: true });
   });
 });
