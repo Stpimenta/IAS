@@ -11,7 +11,7 @@ Este diretório concentra os contratos e o plano de construção do novo **IAS �
 
 ## Regras gerais
 - **Siga a ordem do [TODO.md](./doc/TODO.md).** Não pule etapas e não implemente funcionalidades da etapa seguinte antes da atual estar validada.
-- **Não altere o firmware em `../AlarmService/esp_01_alarm_ctrl/`.** O ESP-01 não possui OTA e seu protocolo MQTT é congelado (incluindo o typo `reciver`).
+- **Não altere o firmware em `firmware/esp_01_alarm_ctrl/`.** O ESP-01 não possui OTA e seu protocolo MQTT é congelado (incluindo o typo `reciver`).
 - **Não use Cloudflare Workers, D1, R2, Redis ou RabbitMQ.** O sistema roda em container Docker único em um Raspberry Pi.
 - **Centralize validação, erros e logs** conforme [ARCHITECTURE.md](./doc/ARCHITECTURE.md):
   - Sem `try/catch` espalhado em rotas ou use cases.

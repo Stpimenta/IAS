@@ -1,6 +1,7 @@
 node_modules
 dist
 data
+firmware
 .git
 .github
 .env

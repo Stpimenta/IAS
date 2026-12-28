@@ -7,3 +7,5 @@ data/
 *.db-wal
 *.log
 coverage/
+firmware/esp_01_alarm_ctrl/.pio/
+firmware/esp_01_alarm_ctrl/src/secret.h

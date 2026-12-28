@@ -8,7 +8,7 @@ Sistema web para **controle em tempo real, histórico, agendamento e notificaç�
 ## O que existe no repositório legado (`../AlarmService/`)
 - `../AlarmService/front-end/`: sistema antigo em **PHP 8.2 + Apache + ReactPHP + arquivos JSON** (`logs.json`, `AllowScheduler.json`, `auto_arm.json`). **Será substituído**, mas deve ficar intacto até o cutover.
   - Problemas do legado: browser conecta direto ao MQTT via WebSocket (expõe broker e tópicos), sem fila contra duplo *toggle*, histórico limitado a 40 itens em JSON, `auto_arm` inacabado, sessão baseada diretamente no JWT da `ibpvApi`.
-- `../AlarmService/esp_01_alarm_ctrl/`: firmware C++/PlatformIO do ESP-01. **CONGELADO.**
+- `firmware/esp_01_alarm_ctrl/`: firmware C++/PlatformIO do ESP-01 (movido do repositório legado). **CONGELADO.**
 
 ## Contrato congelado do ESP-01 (não modificar)
 - O ESP-01 **não possui OTA** (limitação de memória/hardware) e está em **outra rede sem IP fixo**.
