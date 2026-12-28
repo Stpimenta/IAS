@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { InfrastructureError } from "../../shared/errors/infrastructure-error.js";
 import type { Logger } from "../../shared/logging/logger.js";
-import type { IbpvAuthResult } from "../models/auth.model.js";
+import type { IbpvAuthResult, IbpvUserAccessResult } from "../models/auth.model.js";
 import type { IbpvAuthClient } from "../repositories/ibpv-auth.client.js";
+import { JwksJwtVerifier } from "./jwks-jwt-verifier.js";
 
 const SID_CLAIM = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/sid";
 
@@ -11,36 +12,32 @@ const ibpvLoginResponseSchema = z.object({
   jwtToken: z.string().nullable().optional(),
 });
 
-const ibpvJwtPayloadSchema = z.object({
-  exp: z.number(),
+const ibpvClaimsSchema = z.object({
   alarmAuth: z.string().optional(),
+  name: z.string().trim().min(1).optional(),
   [SID_CLAIM]: z.union([z.string(), z.number()]).optional(),
+  sub: z.string().trim().min(1).optional(),
 });
 
-const ibpvUsuarioResponseSchema = z.object({
-  nome: z.string().trim().min(1).nullable().optional(),
+const ibpvInternalAccessResponseSchema = z.object({
+  id: z.union([z.number(), z.string()]),
+  nome: z.string(),
+  email: z.string(),
+  role: z.string().optional(),
+  active: z.boolean(),
+  alarmAuth: z.boolean(),
 });
 
 export interface HttpIbpvAuthClientOptions {
   baseUrl: string;
+  jwksUrl: string;
+  issuer: string;
+  audience: string;
+  serviceKey?: string;
   timeoutMs: number;
   logger: Logger;
   fetchFn?: typeof fetch;
   now?: () => number;
-}
-
-function decodeJwtPayload(jwtToken: string): unknown | null {
-  const parts = jwtToken.split(".");
-  if (parts.length !== 3 || !parts[1]) {
-    return null;
-  }
-
-  try {
-    const json = Buffer.from(parts[1], "base64url").toString("utf8");
-    return JSON.parse(json) as unknown;
-  } catch {
-    return null;
-  }
 }
 
 function fallbackDisplayName(email: string): string {
@@ -49,18 +46,25 @@ function fallbackDisplayName(email: string): string {
 }
 
 /**
- * HTTP adapter for the external `ibpvApi` authenticator.
- * Never exposes the upstream JWT to the browser or logs credentials/tokens.
+ * HTTP adapter for the external `ibpvApi` authenticator and access verifier.
+ * Verifies ES256 JWTs against JWKS and never exposes upstream tokens or service keys.
  */
 export class HttpIbpvAuthClient implements IbpvAuthClient {
   private readonly fetchFn: typeof fetch;
-  private readonly now: () => number;
   private readonly baseUrl: string;
+  private readonly jwtVerifier: JwksJwtVerifier;
 
   constructor(private readonly options: HttpIbpvAuthClientOptions) {
     this.fetchFn = options.fetchFn ?? fetch;
-    this.now = options.now ?? (() => Date.now());
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+    this.jwtVerifier = new JwksJwtVerifier({
+      jwksUrl: options.jwksUrl,
+      issuer: options.issuer,
+      audience: options.audience,
+      timeoutMs: options.timeoutMs,
+      fetchFn: this.fetchFn,
+      now: options.now,
+    });
   }
 
   async authenticate(email: string, password: string): Promise<IbpvAuthResult> {
@@ -102,83 +106,105 @@ export class HttpIbpvAuthClient implements IbpvAuthClient {
       return { ok: false, failure: "invalid_credentials" };
     }
 
-    const jwtToken = parsedLogin.data.jwtToken;
-    const rawPayload = decodeJwtPayload(jwtToken);
-    const parsedPayload = ibpvJwtPayloadSchema.safeParse(rawPayload);
-    if (!parsedPayload.success) {
+    const verification = await this.jwtVerifier.verify(parsedLogin.data.jwtToken);
+    if (!verification.ok) {
       return { ok: false, failure: "token_expired" };
     }
 
-    const nowSeconds = Math.floor(this.now() / 1000);
-    if (parsedPayload.data.exp <= nowSeconds) {
+    const parsedClaims = ibpvClaimsSchema.safeParse(verification.payload);
+    if (!parsedClaims.success) {
       return { ok: false, failure: "token_expired" };
     }
 
-    if (parsedPayload.data.alarmAuth !== "True") {
+    if (parsedClaims.data.alarmAuth !== "True") {
       return { ok: false, failure: "alarm_auth_denied" };
     }
 
-    const rawSid = parsedPayload.data[SID_CLAIM];
-    const externalId = rawSid !== undefined && String(rawSid).trim() !== ""
-      ? String(rawSid).trim()
-      : email;
+    const rawSid = parsedClaims.data[SID_CLAIM] ?? parsedClaims.data.sub;
+    const externalId =
+      rawSid !== undefined && String(rawSid).trim() !== "" ? String(rawSid).trim() : email;
 
-    const name = await this.fetchDisplayName(externalId, jwtToken, email);
+    let name = parsedClaims.data.name;
+    if (!name && externalId !== email) {
+      const access = await this.checkUserAccess(externalId);
+      if (access.status === "allowed" && access.name.trim() !== "") {
+        name = access.name.trim();
+      } else if (access.status === "revoked") {
+        return { ok: false, failure: "alarm_auth_denied" };
+      }
+    }
 
     return {
       ok: true,
       identity: {
         externalId,
         email,
-        name,
+        name: name ?? fallbackDisplayName(email),
       },
     };
   }
 
-  private async fetchDisplayName(
-    externalId: string,
-    jwtToken: string,
-    email: string
-  ): Promise<string> {
-    if (externalId === email) {
-      return fallbackDisplayName(email);
+  async checkUserAccess(externalId: string): Promise<IbpvUserAccessResult> {
+    if (!this.options.serviceKey || !/^\d+$/.test(externalId)) {
+      return { status: "unavailable" };
     }
 
-    const userEndpoint = `${this.baseUrl}/Usuario/${encodeURIComponent(externalId)}`;
+    const accessEndpoint = `${this.baseUrl}/internal/users/${encodeURIComponent(externalId)}/access`;
     try {
-      const response = await this.performFetch(userEndpoint, {
+      const response = await this.performFetch(accessEndpoint, {
         method: "GET",
         headers: {
-          Authorization: `Bearer ${jwtToken}`,
+          "X-Service-Key": this.options.serviceKey,
           Accept: "application/json",
         },
       });
 
+      if (response.status === 404) {
+        return { status: "revoked", reason: "user_not_found" };
+      }
+
       if (!response.ok) {
         this.options.logger.warn({
-          operation: "auth.ibpv_profile",
+          operation: "auth.ibpv_access_check",
           source: "http-ibpv-auth.client.ts",
-          code: "IBPV_PROFILE_UNAVAILABLE",
+          code: "IBPV_ACCESS_CHECK_UNAVAILABLE",
           context: { statusCode: response.status },
         });
-        return fallbackDisplayName(email);
+        return { status: "unavailable" };
       }
 
-      const body = await this.readJsonSafe(response, userEndpoint);
-      const parsed = ibpvUsuarioResponseSchema.safeParse(body);
-      if (parsed.success && parsed.data.nome) {
-        return parsed.data.nome;
+      const body = await this.readJsonSafe(response, accessEndpoint);
+      const parsed = ibpvInternalAccessResponseSchema.safeParse(body);
+      if (!parsed.success) {
+        this.options.logger.warn({
+          operation: "auth.ibpv_access_check",
+          source: "http-ibpv-auth.client.ts",
+          code: "IBPV_ACCESS_CHECK_INVALID_SCHEMA",
+        });
+        return { status: "unavailable" };
       }
 
-      return fallbackDisplayName(email);
+      if (!parsed.data.active) {
+        return { status: "revoked", reason: "user_inactive" };
+      }
+
+      if (!parsed.data.alarmAuth) {
+        return { status: "revoked", reason: "alarm_auth_revoked" };
+      }
+
+      return {
+        status: "allowed",
+        name: parsed.data.nome.trim() || fallbackDisplayName(parsed.data.email),
+        email: parsed.data.email.trim().toLowerCase(),
+      };
     } catch (error) {
       this.options.logger.warn({
-        operation: "auth.ibpv_profile",
+        operation: "auth.ibpv_access_check",
         source: "http-ibpv-auth.client.ts",
-        code: "IBPV_PROFILE_ERROR",
+        code: "IBPV_ACCESS_CHECK_ERROR",
         error,
       });
-      return fallbackDisplayName(email);
+      return { status: "unavailable" };
     }
   }
 

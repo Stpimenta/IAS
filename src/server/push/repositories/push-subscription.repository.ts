@@ -23,6 +23,7 @@ export interface PushSubscriptionRepository {
   ): PushSubscriptionRecord[];
   listAll(): PushSubscriptionRecord[];
   deleteByEndpointForUser(endpoint: string, userId: string): number;
+  deleteAllByUserId(userId: string): number;
   deleteById(id: string): void;
   touchLastUsed(id: string, usedAtIso: string): void;
 }

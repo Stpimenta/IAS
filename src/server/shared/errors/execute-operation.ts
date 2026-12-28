@@ -4,7 +4,7 @@ import type { Logger } from "../logging/logger.js";
 import { BusinessError, type BusinessErrorCategory } from "./business-error.js";
 import { InfrastructureError } from "./infrastructure-error.js";
 
-export type HttpStatusCode = 400 | 401 | 403 | 404 | 409 | 422 | 500 | 503;
+export type HttpStatusCode = 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 503;
 
 export interface MappedHttpError {
   status: HttpStatusCode;
@@ -19,6 +19,7 @@ const CATEGORY_TO_HTTP: Record<BusinessErrorCategory, HttpStatusCode> = {
   forbidden: 403,
   not_found: 404,
   conflict: 409,
+  rate_limited: 429,
   business: 422,
 };
 

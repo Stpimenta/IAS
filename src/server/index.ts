@@ -11,6 +11,7 @@ import type { MqttGateway } from "./alarm/repositories/mqtt-gateway.js";
 import { createAuthModule } from "./auth/composition.js";
 import type { IbpvAuthClient } from "./auth/repositories/ibpv-auth.client.js";
 import { createPushModule } from "./push/composition.js";
+import type { PushSubscriptionRecord } from "./push/models/push.model.js";
 import type { PushGateway } from "./push/repositories/push-gateway.js";
 import { loadConfig, type AppConfig } from "./shared/config.js";
 import { openDatabase, runMigrations, type SqliteDatabase } from "./shared/db.js";
@@ -39,6 +40,47 @@ export function createServerApp(options: CreateServerAppOptions) {
   });
 
   let getAlarmState = (): AlarmState => "unknown";
+  let deleteUserPushSubscriptions: ((userId: string) => void) | null = null;
+
+  const filterAuthorizedSubscriptions = async (
+    subscriptions: PushSubscriptionRecord[]
+  ): Promise<PushSubscriptionRecord[]> => {
+    if (subscriptions.length === 0) {
+      return [];
+    }
+
+    const maxAgeMs = options.config.PUSH_REVALIDATE_MAX_AGE_HOURS * 3600 * 1000;
+    const uniqueUserIds = [...new Set(subscriptions.map((sub) => sub.userId))];
+    const usersById = new Map(
+      authModule.userRepository.findByIds(uniqueUserIds).map((user) => [user.id, user])
+    );
+    const allowedUserIds = new Set<string>();
+
+    for (const userId of uniqueUserIds) {
+      const user = usersById.get(userId);
+      if (!user) {
+        deleteUserPushSubscriptions?.(userId);
+        continue;
+      }
+
+      const outcome = await authModule.revalidateUserAccessUseCase.execute(
+        {
+          id: user.id,
+          externalId: user.externalId,
+          email: user.email,
+          name: user.name,
+          lastRevalidatedAt: user.lastRevalidatedAt,
+        },
+        maxAgeMs
+      );
+
+      if (outcome.allowed) {
+        allowedUserIds.add(userId);
+      }
+    }
+
+    return subscriptions.filter((sub) => allowedUserIds.has(sub.userId));
+  };
 
   const pushModule = createPushModule({
     db: options.db,
@@ -47,20 +89,31 @@ export function createServerApp(options: CreateServerAppOptions) {
     requireSession: authModule.requireSession,
     getAlarmState: () => getAlarmState(),
     pushGateway: options.pushGateway,
+    filterAuthorizedSubscriptions,
     now: options.now,
   });
+
+  deleteUserPushSubscriptions = (userId: string) => {
+    pushModule.subscriptionRepository.deleteAllByUserId(userId);
+  };
 
   const alarmModule = createAlarmModule({
     db: options.db,
     config: options.config,
     logger: options.logger,
     requireSession: authModule.requireSession,
+    requireActiveAccess: authModule.requireActiveAccess,
     authEventRepository: authModule.authEventRepository,
     mqttGateway: options.mqttGateway,
     onAlarmStateChanged: (event) => {
       void pushModule.notifyAlarmStateChange(event);
     },
     now: options.now,
+  });
+
+  authModule.revalidateUserAccessUseCase.setRevocationHook((userId, reason) => {
+    pushModule.subscriptionRepository.deleteAllByUserId(userId);
+    alarmModule.broadcaster.disconnectUser(userId, reason);
   });
 
   getAlarmState = () => alarmModule.coordinator.getStatus().state;
@@ -144,13 +197,14 @@ if (isMainModule()) {
     });
   }
 
-  const { app, alarmModule, pushModule } = createServerApp({
+  const { app, authModule, alarmModule, pushModule } = createServerApp({
     config,
     db,
     logger,
     webDistDir,
   });
 
+  authModule.start();
   alarmModule.start();
   pushModule.start();
 
@@ -187,6 +241,7 @@ if (isMainModule()) {
       context: { signal },
     });
 
+    authModule.stop();
     pushModule.stop();
     await alarmModule.stop();
     await new Promise<void>((resolve) => {

@@ -12,7 +12,10 @@ import { createPushRoutes } from "./push.routes.js";
 import type { PushGateway } from "./repositories/push-gateway.js";
 import { CheckPushSubscriptionUseCase } from "./use-cases/check-push-subscription.use-case.js";
 import { GetPushConfigUseCase } from "./use-cases/get-push-config.use-case.js";
-import { NotifyAlarmStateChangeUseCase } from "./use-cases/notify-alarm-state-change.use-case.js";
+import {
+  NotifyAlarmStateChangeUseCase,
+  type FilterAuthorizedSubscriptions,
+} from "./use-cases/notify-alarm-state-change.use-case.js";
 import { ProcessDueDisarmReminderUseCase } from "./use-cases/process-due-disarm-reminder.use-case.js";
 import { ScheduleDisarmReminderUseCase } from "./use-cases/schedule-disarm-reminder.use-case.js";
 import { SendTestPushUseCase } from "./use-cases/send-test-push.use-case.js";
@@ -27,6 +30,7 @@ export interface CreatePushModuleDependencies {
   requireSession: MiddlewareHandler<AuthEnv>;
   getAlarmState: () => AlarmState;
   pushGateway?: PushGateway;
+  filterAuthorizedSubscriptions?: FilterAuthorizedSubscriptions;
   reminderCheckIntervalMs?: number;
   now?: () => number;
 }
@@ -70,7 +74,8 @@ export function createPushModule(deps: CreatePushModuleDependencies) {
     subscriptionRepository,
     disarmReminderRepository,
     deps.logger,
-    deps.now
+    deps.now,
+    deps.filterAuthorizedSubscriptions
   );
   const processDueDisarmReminderUseCase = new ProcessDueDisarmReminderUseCase(
     deps.getAlarmState,
@@ -78,7 +83,8 @@ export function createPushModule(deps: CreatePushModuleDependencies) {
     subscriptionRepository,
     disarmReminderRepository,
     deps.logger,
-    deps.now
+    deps.now,
+    deps.filterAuthorizedSubscriptions
   );
 
   const routes = createPushRoutes({

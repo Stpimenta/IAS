@@ -87,6 +87,8 @@ export function formatAuthEventTypeLabel(eventType: AuthEventType): string {
       return "Logout realizado";
     case "session_expired":
       return "Sessão expirada";
+    case "session_revoked":
+      return "Acesso revogado";
   }
 }
 

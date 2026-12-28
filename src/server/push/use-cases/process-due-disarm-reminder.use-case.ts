@@ -8,6 +8,7 @@ import {
 import type { DisarmReminderRepository } from "../repositories/disarm-reminder.repository.js";
 import type { PushGateway } from "../repositories/push-gateway.js";
 import type { PushSubscriptionRepository } from "../repositories/push-subscription.repository.js";
+import type { FilterAuthorizedSubscriptions } from "./notify-alarm-state-change.use-case.js";
 
 export class ProcessDueDisarmReminderUseCase {
   constructor(
@@ -16,7 +17,8 @@ export class ProcessDueDisarmReminderUseCase {
     private readonly subscriptionRepository: PushSubscriptionRepository,
     private readonly disarmReminderRepository: DisarmReminderRepository,
     private readonly logger: Logger,
-    private readonly now: () => number = () => Date.now()
+    private readonly now: () => number = () => Date.now(),
+    private readonly filterAuthorizedSubscriptions?: FilterAuthorizedSubscriptions
   ) {}
 
   async execute(): Promise<void> {
@@ -50,10 +52,17 @@ export class ProcessDueDisarmReminderUseCase {
       return;
     }
 
-    const subscriptions = this.subscriptionRepository.listForDisarmReminder(
+    const rawSubscriptions = this.subscriptionRepository.listForDisarmReminder(
       reminder.origin,
       reminder.userId
     );
+    if (rawSubscriptions.length === 0) {
+      return;
+    }
+
+    const subscriptions = this.filterAuthorizedSubscriptions
+      ? await this.filterAuthorizedSubscriptions(rawSubscriptions)
+      : rawSubscriptions;
     if (subscriptions.length === 0) {
       return;
     }

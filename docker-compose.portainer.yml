@@ -26,12 +26,19 @@ services:
       ESP_POLL_INTERVAL_MS: 30000
       ESP_OFFLINE_THRESHOLD_MS: 90000
 
-      # Autenticação (ibpvApi + sessão opaca)
-      # Em produção, defina a URL da API e um SESSION_SECRET aleatório com >= 32 caracteres
+      # Autenticação (ibpvApi + ES256/JWKS + sessão opaca)
+      # Em produção, defina a URL da API, IBPV_SERVICE_KEY e SESSION_SECRET (>= 32 chars)
       IBPV_API_ENDPOINT: https://sua-ibpv-api/api
+      IBPV_JWT_ISSUER: ibpv-api
+      IBPV_JWT_AUDIENCE: ibpv-apps
+      IBPV_SERVICE_KEY: TROQUE_PELA_MESMA_CHAVE_INTERNA_DA_IBPV_API
       IBPV_API_TIMEOUT_MS: 8000
       SESSION_SECRET: TROQUE_POR_UMA_CHAVE_ALEATORIA_COM_NO_MINIMO_32_CARACTERES
-      SESSION_INACTIVITY_HOURS: 12
+      SESSION_INACTIVITY_DAYS: 21
+      SESSION_MAX_LIFETIME_DAYS: 60
+      SESSION_REFRESH_THROTTLE_MINUTES: 360
+      ACCESS_REVALIDATE_COOLDOWN_SECONDS: 90
+      PUSH_REVALIDATE_MAX_AGE_HOURS: 6
       # Use "false" se acessar o painel via HTTP na rede local; use "true" atrás de HTTPS
       COOKIE_SECURE: "false"
       # Web Push (PWA / VAPID) - exige HTTPS no domínio público

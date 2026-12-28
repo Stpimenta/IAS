@@ -5,6 +5,7 @@ import type {
   CommandAction,
   SseCommandUpdateEvent,
 } from "@shared/alarm/contracts";
+import { fetchSession } from "../../auth/api/auth-client";
 import {
   ApiClientError,
   ApiUnauthorizedError,
@@ -21,11 +22,12 @@ export interface FeedbackBanner {
 }
 
 export interface UseAlarmLiveOptions {
-  onUnauthorized?: () => void;
+  onUnauthorized?: (reason?: "expired" | "revoked") => void;
   onUserDisarmed?: () => void;
 }
 
 const HISTORY_PAGE_SIZE = 30;
+const SSE_ERROR_SESSION_CHECK_COOLDOWN_MS = 15_000;
 
 export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
   const { onUnauthorized, onUserDisarmed } = options;
@@ -43,6 +45,7 @@ export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
   const historyLengthRef = useRef(0);
   const knownHistoryIdsRef = useRef(new Set<number>());
   const awaitingDisarmConfirmRef = useRef(false);
+  const lastSseSessionCheckRef = useRef(0);
   const onUserDisarmedRef = useRef(onUserDisarmed);
   onUserDisarmedRef.current = onUserDisarmed;
 
@@ -57,7 +60,7 @@ export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
       setHistoryExhausted(data.items.length < HISTORY_PAGE_SIZE || data.items.length >= data.total);
     } catch (error) {
       if (error instanceof ApiUnauthorizedError) {
-        onUnauthorized?.();
+        onUnauthorized?.(error.reason);
         return;
       }
       setFeedback({
@@ -103,7 +106,7 @@ export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
       }
     } catch (error) {
       if (error instanceof ApiUnauthorizedError) {
-        onUnauthorized?.();
+        onUnauthorized?.(error.reason);
         return;
       }
       setFeedback({
@@ -128,7 +131,7 @@ export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
       })
       .catch((error) => {
         if (active && error instanceof ApiUnauthorizedError) {
-          onUnauthorized?.();
+          onUnauthorized?.(error.reason);
         }
       });
 
@@ -146,8 +149,27 @@ export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
         openedOnce = true;
       },
       onError: () => {
+        if (!active) {
+          return;
+        }
+        setSseConnected(false);
+        const now = Date.now();
+        if (now - lastSseSessionCheckRef.current < SSE_ERROR_SESSION_CHECK_COOLDOWN_MS) {
+          return;
+        }
+        lastSseSessionCheckRef.current = now;
+        void fetchSession()
+          .then((session) => {
+            if (!active || session.authenticated) {
+              return;
+            }
+            onUnauthorized?.(session.revoked ? "revoked" : "expired");
+          })
+          .catch(() => {});
+      },
+      onSessionRevoked: () => {
         if (active) {
-          setSseConnected(false);
+          onUnauthorized?.("revoked");
         }
       },
       onStatus: (nextStatus) => {
@@ -242,7 +264,7 @@ export function useAlarmLive(options: UseAlarmLiveOptions = {}) {
         awaitingDisarmConfirmRef.current = false;
       }
       if (error instanceof ApiUnauthorizedError) {
-        onUnauthorized?.();
+        onUnauthorized?.(error.reason);
         return;
       }
       setFeedback({

@@ -17,6 +17,7 @@ export const sessionResponseSchema = z.object({
   authenticated: z.boolean(),
   user: authUserDtoSchema.nullable(),
   expired: z.boolean().optional(),
+  revoked: z.boolean().optional(),
 });
 export type SessionResponse = z.infer<typeof sessionResponseSchema>;
 
@@ -31,6 +32,7 @@ export const authEventTypeSchema = z.enum([
   "login_denied",
   "logout",
   "session_expired",
+  "session_revoked",
 ]);
 export type AuthEventType = z.infer<typeof authEventTypeSchema>;
 

@@ -5,6 +5,7 @@ export interface UserRecord {
   externalId: string;
   email: string;
   name: string;
+  lastRevalidatedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -16,16 +17,22 @@ export interface SessionRecord {
   createdAt: string;
   lastSeenAt: string;
   expiresAt: string;
+  maxExpiresAt: string | null;
   revokedAt: string | null;
+}
+
+export interface AuthenticatedSessionUser {
+  id: string;
+  externalId: string;
+  email: string;
+  name: string;
+  lastRevalidatedAt: string | null;
 }
 
 export interface AuthenticatedSession {
   sessionId: string;
-  user: {
-    id: string;
-    email: string;
-    name: string;
-  };
+  user: AuthenticatedSessionUser;
+  refreshedCookieMaxAgeSeconds?: number;
 }
 
 export interface AuthEventRecord {
@@ -56,3 +63,13 @@ export interface IbpvIdentity {
 export type IbpvAuthResult =
   | { ok: true; identity: IbpvIdentity }
   | { ok: false; failure: "invalid_credentials" | "token_expired" | "alarm_auth_denied" };
+
+export type AccessRevocationReason =
+  | "alarm_auth_revoked"
+  | "user_inactive"
+  | "user_not_found";
+
+export type IbpvUserAccessResult =
+  | { status: "allowed"; name: string; email: string }
+  | { status: "revoked"; reason: AccessRevocationReason }
+  | { status: "unavailable" };
