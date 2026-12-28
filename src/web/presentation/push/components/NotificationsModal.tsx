@@ -340,7 +340,7 @@ export function NotificationsModal({
               <div className={styles.toggleInfo}>
                 <span className={styles.toggleTitle}>Todos</span>
                 <span className={styles.toggleDesc}>
-                  Todos os eventos, lembretes de terceiros e fonte externa após 12h
+                  Todos os eventos, lembretes, fonte externa (12h) e alerta às 00h
                 </span>
               </div>
               <ToggleSwitch
