@@ -224,6 +224,25 @@ export class SqlitePushSubscriptionRepository implements PushSubscriptionReposit
     }
   }
 
+  listForAllNotifications(): PushSubscriptionRecord[] {
+    try {
+      const rows = this.db
+        .prepare(
+          `SELECT * FROM push_subscriptions
+           WHERE notify_all = 1
+           ORDER BY updated_at DESC`
+        )
+        .all() as PushSubscriptionRow[];
+
+      return rows.map(mapRow);
+    } catch (error) {
+      throw new InfrastructureError("Failed to list notify-all push subscriptions", {
+        service: "sqlite",
+        cause: error,
+      });
+    }
+  }
+
   listAll(): PushSubscriptionRecord[] {
     try {
       const rows = this.db

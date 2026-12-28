@@ -440,4 +440,120 @@ describe("Web Push notifications, preferences & escalated reminders", () => {
     expect(enabledGateway.isEnabled()).toBe(true);
     expect(enabledGateway.getPublicKey()).toBe(keys.publicKey);
   });
+
+  it("alerts notifyAll subscribers once at 00:00 America/Sao_Paulo when alarm is disarmed, even without a scheduled reminder", async () => {
+    const db = openDatabase(":memory:");
+    runMigrations(db, path.resolve("migrations"));
+
+    let currentMs = Date.parse("2026-12-28T02:59:00.000Z"); // 23:59 Sao Paulo
+    let alarmState: "armed" | "disarmed" = "disarmed";
+    const now = () => currentMs;
+    const nowIso = () => new Date(currentMs).toISOString();
+
+    db.prepare(
+      `INSERT INTO users (id, external_id, email, name, created_at, updated_at)
+       VALUES
+         ('u1', '1', 'u1@ibpv.org', 'Sergio', ?, ?),
+         ('u2', '2', 'u2@ibpv.org', 'Ana', ?, ?),
+         ('u3', '3', 'u3@ibpv.org', 'Pedro', ?, ?)`
+    ).run(nowIso(), nowIso(), nowIso(), nowIso(), nowIso(), nowIso());
+
+    const repo = new SqlitePushSubscriptionRepository(db);
+    const reminderRepo = new SqliteDisarmReminderRepository(db);
+    const gateway = new FakePushGateway();
+    const logger = createLogger("test", () => {});
+
+    // u1: Desarme only; u2: Eventos; u3: Todos
+    repo.upsert({
+      id: "s1",
+      userId: "u1",
+      endpoint: "https://push.example.com/u1",
+      p256dh: "p1",
+      auth: "a1",
+      deviceLabel: "Android",
+      nowIso: nowIso(),
+    });
+    repo.upsert({
+      id: "s2",
+      userId: "u2",
+      endpoint: "https://push.example.com/u2",
+      p256dh: "p2",
+      auth: "a2",
+      deviceLabel: "iPhone",
+      nowIso: nowIso(),
+    });
+    repo.updatePreferencesByEndpointForUser(
+      "https://push.example.com/u2",
+      "u2",
+      { notifyDisarm: true, notifyEvents: true, notifyAll: false },
+      nowIso()
+    );
+    repo.upsert({
+      id: "s3",
+      userId: "u3",
+      endpoint: "https://push.example.com/u3",
+      p256dh: "p3",
+      auth: "a3",
+      deviceLabel: "Desktop",
+      nowIso: nowIso(),
+    });
+    repo.updatePreferencesByEndpointForUser(
+      "https://push.example.com/u3",
+      "u3",
+      { notifyDisarm: true, notifyEvents: false, notifyAll: true },
+      nowIso()
+    );
+
+    // Schedule a later manual reminder for u1 so we can verify coexistence
+    const scheduleUseCase = new ScheduleDisarmReminderUseCase(() => alarmState, reminderRepo, now);
+    scheduleUseCase.execute({ userId: "u1", userNameSnapshot: "Sergio" }, { delayMinutes: 120 });
+
+    const processUseCase = new ProcessDueDisarmReminderUseCase(
+      () => alarmState,
+      gateway,
+      repo,
+      reminderRepo,
+      logger,
+      now
+    );
+
+    // 23:59 Sao Paulo -> does NOT send midnight alert
+    await processUseCase.execute();
+    expect(gateway.sent).toHaveLength(0);
+
+    // 00:00 Sao Paulo (03:00Z) -> sends ONLY to notifyAll (u3), keeping u1's manual reminder intact
+    currentMs = Date.parse("2026-12-28T03:00:00.000Z");
+    await processUseCase.execute();
+    expect(gateway.sent.map((s) => s.userId)).toEqual(["u3"]);
+    expect(gateway.sent[0]?.payload).toMatchObject({
+      title: "Alarme ainda desarmado",
+      tag: "ias-midnight-disarm",
+    });
+    expect(reminderRepo.getActive()?.userId).toBe("u1");
+
+    // 00:02 Sao Paulo (03:02Z) -> does NOT duplicate within the same night
+    currentMs = Date.parse("2026-12-28T03:02:00.000Z");
+    await processUseCase.execute();
+    expect(gateway.sent).toHaveLength(1);
+
+    // Next night at 00:00 Sao Paulo while ARMED -> does NOT send
+    alarmState = "armed";
+    currentMs = Date.parse("2026-12-29T03:00:00.000Z");
+    await processUseCase.execute();
+    expect(gateway.sent).toHaveLength(1);
+
+    // Disarmed at 00:01 Sao Paulo on 2026-12-29 (still inside 5-min window, no reminder scheduled) -> sends again
+    alarmState = "disarmed";
+    currentMs = Date.parse("2026-12-29T03:01:00.000Z");
+    await processUseCase.execute();
+    expect(gateway.sent).toHaveLength(2);
+    expect(gateway.sent[1]?.userId).toBe("u3");
+
+    // 00:05 Sao Paulo on 2026-12-30 -> outside 5-min window -> does NOT send
+    currentMs = Date.parse("2026-12-30T03:05:00.000Z");
+    await processUseCase.execute();
+    expect(gateway.sent).toHaveLength(2);
+
+    db.close();
+  });
 });

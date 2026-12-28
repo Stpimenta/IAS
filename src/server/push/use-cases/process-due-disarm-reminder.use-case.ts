@@ -4,6 +4,7 @@ import { deliverPushBatch } from "../infrastructure/dispatch-push.js";
 import {
   computeNextEscalation,
   formatElapsedDurationPt,
+  getSaoPauloMidnightWindow,
 } from "../models/reminder-escalation.js";
 import type { DisarmReminderRepository } from "../repositories/disarm-reminder.repository.js";
 import type { PushGateway } from "../repositories/push-gateway.js";
@@ -35,6 +36,11 @@ export class ProcessDueDisarmReminderUseCase {
       return;
     }
 
+    await this.processScheduledReminder(nowMs, nowIso);
+    await this.processMidnightAlert(nowMs, nowIso);
+  }
+
+  private async processScheduledReminder(nowMs: number, nowIso: string): Promise<void> {
     const reminder = this.disarmReminderRepository.getActive();
     if (!reminder) {
       return;
@@ -97,6 +103,60 @@ export class ProcessDueDisarmReminderUseCase {
       context: {
         origin: reminder.origin,
         nextDelayMinutes: next.nextDelayMinutes,
+        targets: subscriptions.length,
+        sent: summary.sent,
+        failed: summary.failed,
+        removed: summary.removed,
+      },
+    });
+  }
+
+  private async processMidnightAlert(nowMs: number, nowIso: string): Promise<void> {
+    const { dateKey, isMidnightWindow } = getSaoPauloMidnightWindow(nowMs);
+    if (!isMidnightWindow) {
+      return;
+    }
+
+    if (this.disarmReminderRepository.getLastMidnightAlertDate() === dateKey) {
+      return;
+    }
+
+    this.disarmReminderRepository.markMidnightAlertSent(dateKey, nowIso);
+
+    if (!this.pushGateway.isEnabled()) {
+      return;
+    }
+
+    const rawSubscriptions = this.subscriptionRepository.listForAllNotifications();
+    if (rawSubscriptions.length === 0) {
+      return;
+    }
+
+    const subscriptions = this.filterAuthorizedSubscriptions
+      ? await this.filterAuthorizedSubscriptions(rawSubscriptions)
+      : rawSubscriptions;
+    if (subscriptions.length === 0) {
+      return;
+    }
+
+    const summary = await deliverPushBatch({
+      subscriptions,
+      payload: {
+        title: "Alarme ainda desarmado",
+        body: "O alarme continua desativado às 00:00. Verifique se precisa armar.",
+        tag: "ias-midnight-disarm",
+        url: "/",
+      },
+      pushGateway: this.pushGateway,
+      repository: this.subscriptionRepository,
+      nowIso,
+    });
+
+    this.logger.info({
+      operation: "push.midnight_disarm_alert",
+      source: "process-due-disarm-reminder.use-case.ts",
+      context: {
+        dateKey,
         targets: subscriptions.length,
         sent: summary.sent,
         failed: summary.failed,

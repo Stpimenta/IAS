@@ -144,4 +144,36 @@ export class SqliteDisarmReminderRepository implements DisarmReminderRepository 
       });
     }
   }
+
+  getLastMidnightAlertDate(): string | null {
+    try {
+      const row = this.db
+        .prepare("SELECT last_midnight_alert_date FROM disarm_reminders WHERE id = 1")
+        .get() as { last_midnight_alert_date: string | null } | undefined;
+
+      return row?.last_midnight_alert_date ?? null;
+    } catch (error) {
+      throw new InfrastructureError("Failed to read midnight alert date", {
+        service: "sqlite",
+        cause: error,
+      });
+    }
+  }
+
+  markMidnightAlertSent(dateKey: string, updatedAt: string): void {
+    try {
+      this.db
+        .prepare(
+          `UPDATE disarm_reminders
+           SET last_midnight_alert_date = ?, updated_at = ?
+           WHERE id = 1`
+        )
+        .run(dateKey, updatedAt);
+    } catch (error) {
+      throw new InfrastructureError("Failed to record midnight alert date", {
+        service: "sqlite",
+        cause: error,
+      });
+    }
+  }
 }

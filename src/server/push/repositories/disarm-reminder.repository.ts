@@ -5,4 +5,6 @@ export interface DisarmReminderRepository {
   schedule(input: ScheduleDisarmReminderInput): DisarmReminderRecord;
   advance(nextNotifyAt: string, escalationStep: number, updatedAt: string): void;
   clear(updatedAt: string): void;
+  getLastMidnightAlertDate(): string | null;
+  markMidnightAlertSent(dateKey: string, updatedAt: string): void;
 }

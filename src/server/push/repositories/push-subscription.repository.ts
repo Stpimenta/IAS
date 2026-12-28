@@ -21,6 +21,7 @@ export interface PushSubscriptionRepository {
     origin: DisarmReminderOrigin,
     ownerUserId: string | null
   ): PushSubscriptionRecord[];
+  listForAllNotifications(): PushSubscriptionRecord[];
   listAll(): PushSubscriptionRecord[];
   deleteByEndpointForUser(endpoint: string, userId: string): number;
   deleteAllByUserId(userId: string): number;
